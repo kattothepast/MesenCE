@@ -3,7 +3,7 @@ name: Build MCP
 on:
   push:
     branches:
-      - master
+      - main
     tags:
       - 'mcp-v*'
   pull_request:
