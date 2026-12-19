@@ -89,9 +89,9 @@ List methods accept `limit` (default 50, max 200 unless noted) and `offset` (def
 Result: `{ "pong": true, "protocol_version": 2 }`.
 
 ### `get_info`
-Discovery. Result includes `protocol_version`, `api_version`, `home`, `running`, `paused`, `debugger`, `frame_count`, `master_clock`, `master_clock_rate`, `console`, `rom_path`, `rom_name`, `screen_width`, `screen_height`, `cpus`, `domains`, `default_domain`, `buttons`, `capabilities`, `status`.
+Discovery. Result includes `protocol_version`, `api_version`, `home`, `running`, `paused`, `debugger`, `frame_count`, `master_clock`, `master_clock_rate`, `console`, `rom_path`, `rom_name`, `screen_width`, `screen_height`, `cpus`, `domains`, `default_domain`, `buttons`, `capabilities`, `rewind`, `status`.
 
-`domains` lists every loaded-console memory type whose size is greater than zero. Names are camelCase Mesen `MemoryType` values. `buttons` are lowercase names for the loaded console. `capabilities` is a boolean map (`step`, `eval`, `callstack`, `trace`, `freeze`, `access_counts`, `cdl`, `labels`, `layers`, `ppu_state`, `events`, `ppu_view`, `assemble`, `cheats`, `profiler`, …).
+`domains` lists every loaded-console memory type whose size is greater than zero. Names are camelCase Mesen `MemoryType` values. `buttons` are lowercase names for the loaded console. `capabilities` is a boolean map (`step`, `step_back`, `rewind`, `eval`, `callstack`, `trace`, `freeze`, `access_counts`, `cdl`, `labels`, `layers`, `ppu_state`, `events`, `ppu_view`, `assemble`, `cheats`, `profiler`, …). `rewind` reports `{ "enabled", "buffer_mb", "history_frames", "history_blocks", "memory_bytes" }`. The automation profile pins `buffer_mb` to 64.
 
 ### `load_rom`
 Params: `{ "path": "<rom path>" }`. Loads the ROM, enables the debugger, applies deterministic test settings, and leaves the emulator paused. Result is `get_info` plus `status`.
@@ -166,7 +166,10 @@ SNES layer toggles. Other consoles return `unsupported`.
 Mesen movies and files accepted by the existing importer.
 
 ### `step`
-Params: `{ "type": "instruction"|"over"|"out"|"cpu_cycle"|"scanline"|"frame"|"nmi"|"irq", "count": 1, "timeout_ms": 5000 }`. Steps the main CPU and leaves the emulator paused. Result includes `status` with `stop.reason` `step`. Completion is the new debugger break from this step, not a leftover pause from `frame_advance`. A WAI halt step may finish without advancing `master_clock`. A log-only or filter-miss breakpoint encountered during the step is resumed without cancelling the step request, so the step still completes instead of running until timeout.
+Params: `{ "type": "instruction"|"over"|"out"|"cpu_cycle"|"scanline"|"frame"|"nmi"|"irq"|"back_instruction"|"back_scanline"|"back_frame", "count": 1, "timeout_ms": 5000 }`. Steps the main CPU and leaves the emulator paused. `back_*` types step backward and default `timeout_ms` to 15000. `count` is a repetition count for every type, including step-back. Result includes `status` with `stop.reason` `step`. Completion is the new debugger break from this step, not a leftover pause from `frame_advance`. A WAI halt step may finish without advancing `master_clock`. A log-only or filter-miss breakpoint encountered during the step is resumed without cancelling the step request, so the step still completes instead of running until timeout. Step-back fails with `no_history` when no rewind frames have been recorded.
+
+### `rewind`
+Params: `{ "frames": 1, "timeout_ms": 20000 }`. `frames` is 1..3600. Requires a paused emulator and enough recorded history. Commits the live emulator to the earlier frame and restarts the rewind buffer at that point, so later history is dropped. Result: `{ "frames_rewound", "history_frames", "status" }` with `stop.reason` `rewind`. Fails closed with `no_history` without changing state when history is insufficient, `not_paused` while running, and `movie_active` during movie play or record. History is valid only since the last `load_rom`, `load_state`, or `reset`.
 
 ### `eval`
 Params: `{ "expression": "a", "cpu"? }`. Result: `{ "value", "result_type", "ok" }`. `result_type` is `numeric`, `boolean`, `invalid`, `divide_by_0`, or `out_of_scope`.
@@ -260,10 +263,11 @@ Applied in code on startup and `load_rom`:
 - WRAM power-on state zeroed
 - Console/debugger mode enabled
 - SNES debugger enabled and unidentified data disassembled
+- Rewind buffer pinned to 64 MB
 - No audio, video window, or input managers
 
 ## Native exports used by this host
 
-Existing v1 exports remain. v2 adds: `AutomationGetTiming`, `AutomationGetVisibleSize`, `AutomationStep`, `AutomationEval`, `AutomationGetCallstack`, `AutomationGetCpuState`, `AutomationSetCpuState`, `AutomationGetPpuState`, `AutomationSetPpuState`, `AutomationSetTrace`, `AutomationGetTrace`, `AutomationClearTrace`, `AutomationFreeze`, `AutomationGetFrozen`, `AutomationGetAccessCounts`, `AutomationResetAccessCounts`, `AutomationGetCdlStats`, `AutomationGetCdlData`, `AutomationSetLabel`, `AutomationClearLabels`, `AutomationGetLabel`, `AutomationTakeEventSnapshot`, `AutomationGetDebugEvents`, `AutomationGetEventViewerEvent`, `AutomationGetEventPreview`, `AutomationGetPpuView`, `AutomationAssemble`, `AutomationSetCheats`, `AutomationClearCheats`, `AutomationConvertCheat`, `AutomationGetProfiler`, `AutomationResetProfiler`, `AutomationGetProfilerCpuUsage`.
+Existing v1 exports remain. v2 adds: `AutomationGetTiming`, `AutomationGetVisibleSize`, `AutomationStep`, `AutomationGetRewindInfo`, `AutomationRewind`, `AutomationEval`, `AutomationGetCallstack`, `AutomationGetCpuState`, `AutomationSetCpuState`, `AutomationGetPpuState`, `AutomationSetPpuState`, `AutomationSetTrace`, `AutomationGetTrace`, `AutomationClearTrace`, `AutomationFreeze`, `AutomationGetFrozen`, `AutomationGetAccessCounts`, `AutomationResetAccessCounts`, `AutomationGetCdlStats`, `AutomationGetCdlData`, `AutomationSetLabel`, `AutomationClearLabels`, `AutomationGetLabel`, `AutomationTakeEventSnapshot`, `AutomationGetDebugEvents`, `AutomationGetEventViewerEvent`, `AutomationGetEventPreview`, `AutomationGetPpuView`, `AutomationAssemble`, `AutomationSetCheats`, `AutomationClearCheats`, `AutomationConvertCheat`, `AutomationGetProfiler`, `AutomationResetProfiler`, `AutomationGetProfilerCpuUsage`.
 
 Existing DebugApi/EmuApi exports wrapped by those helpers include `Step`, `EvaluateExpression`, `GetCallstack`, `GetCpuState`/`SetCpuState`, `GetPpuState`/`SetPpuState`, `SetTraceOptions`, `GetExecutionTrace`, `ClearExecutionTrace`, `UpdateFrozenAddresses`, `GetFrozenState`, `GetMemoryAccessCounts`, `ResetMemoryAccessCounts`, `GetCdlStatistics`, `GetCdlData`, `SetLabel`, `ClearLabels`, `TakeEventSnapshot`, `GetDebugEvents`, `GetEventViewerEvent`, `GetEventViewerOutput`, `GetTileView`, `GetTilemap`, `GetSpriteList`, `GetPaletteInfo`, `AssembleCode`, `SetCheats`, `ClearCheats`, `GetConvertedCheat`, `GetProfilerData`, `ResetProfiler`, `GetProfilerCpuUsage`. Timing comes from `GetTimingInfo` / `Emulator::GetMasterClock`. Automation wrappers exist where native structs or BaseState buffers are awkward across P/Invoke.

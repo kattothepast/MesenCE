@@ -113,7 +113,9 @@ namespace Mesen.AutomationHost.Native
 		[DllImport(DllName)] public static extern void AutomationGetTiming(out ulong masterClock, out uint masterClockRate, out uint frameCount);
 		[DllImport(DllName)] public static extern void AutomationGetVisibleSize(out uint width, out uint height);
 		[DllImport(DllName)] public static extern uint AutomationGetCpuTypes([Out] uint[]? output, uint maxCount);
-		[DllImport(DllName)][return: MarshalAs(UnmanagedType.I1)] public static extern bool AutomationStep(uint type, uint count, uint timeoutMs);
+		[DllImport(DllName)][return: MarshalAs(UnmanagedType.I1)] public static extern bool AutomationStep(uint type, uint count, uint timeoutMs, out uint error);
+		[DllImport(DllName)] public static extern void AutomationGetRewindInfo(out AutomationRewindInfo info);
+		[DllImport(DllName)][return: MarshalAs(UnmanagedType.I1)] public static extern bool AutomationRewind(uint frames, uint timeoutMs, out uint error);
 		[DllImport(DllName)][return: MarshalAs(UnmanagedType.I1)] public static extern bool AutomationEval([MarshalAs(UnmanagedType.LPUTF8Str)] string expression, out long value, out int resultType);
 		[DllImport(DllName)] public static extern uint AutomationGetCallstack([Out] uint[]? sources, [Out] uint[]? targets, [Out] uint[]? returns, [Out] uint[]? flags, uint maxCount);
 		[DllImport(DllName)][return: MarshalAs(UnmanagedType.I1)] public static extern bool AutomationGetSnesCpuState(out AutomationCpuRegisters regs);
@@ -336,6 +338,16 @@ namespace Mesen.AutomationHost.Native
 		public uint Paused;
 		public uint DebuggerBreak;
 		public uint TimedOut;
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	internal struct AutomationRewindInfo
+	{
+		public uint Enabled;
+		public uint BufferMb;
+		public uint HistoryFrames;
+		public uint HistoryBlocks;
+		public uint MemoryBytes;
 	}
 
 	[StructLayout(LayoutKind.Sequential)]

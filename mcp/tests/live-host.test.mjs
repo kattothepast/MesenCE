@@ -169,6 +169,32 @@ test("live AutomationHost through MCP sidecar with SNES fixture", async (t) => {
   const stepped = await handleToolCall("mesen_step", { type: "instruction", count: 1 }, client, { launcher });
   assert.equal(stepped.structuredContent.status.paused, true);
 
+  const rewindInfo = await handleToolCall("mesen_get_info", {}, client, { launcher });
+  assert.equal(rewindInfo.structuredContent.capabilities.rewind, true);
+  assert.equal(rewindInfo.structuredContent.capabilities.step_back, true);
+  assert.equal(rewindInfo.structuredContent.rewind.enabled, true);
+  assert.equal(rewindInfo.structuredContent.rewind.buffer_mb, 64);
+  assert.ok(rewindInfo.structuredContent.rewind.history_frames >= 8);
+
+  const beforeBack = await handleToolCall("mesen_get_registers", {}, client, { launcher });
+  const beforeBackInfo = await handleToolCall("mesen_get_info", {}, client, { launcher });
+  await handleToolCall("mesen_step", { type: "instruction", count: 1 }, client, { launcher });
+  const backed = await handleToolCall("mesen_step", { type: "back_instruction", count: 1, timeout_ms: 15000 }, client, { launcher });
+  assert.equal(backed.structuredContent.status.paused, true);
+  const afterBack = await handleToolCall("mesen_get_registers", {}, client, { launcher });
+  const afterBackInfo = await handleToolCall("mesen_get_info", {}, client, { launcher });
+  assert.equal(afterBack.structuredContent.registers.PC, beforeBack.structuredContent.registers.PC);
+  assert.equal(afterBackInfo.structuredContent.master_clock, beforeBackInfo.structuredContent.master_clock);
+
+  const rewindCheckpoint = await handleToolCall("mesen_get_info", {}, client, { launcher });
+  await handleToolCall("mesen_frame_advance", { count: 4 }, client, { launcher });
+  const rewound = await handleToolCall("mesen_rewind", { frames: 4, timeout_ms: 20000 }, client, { launcher });
+  assert.equal(rewound.structuredContent.frames_rewound, 4);
+  assert.equal(rewound.structuredContent.status.paused, true);
+  const rewindRestored = await handleToolCall("mesen_get_info", {}, client, { launcher });
+  assert.equal(rewindRestored.structuredContent.frame_count, rewindCheckpoint.structuredContent.frame_count);
+  assert.equal(rewindRestored.structuredContent.master_clock, rewindCheckpoint.structuredContent.master_clock);
+
   const stopped = await handleToolCall("mesen_launch", { action: "stop" }, client, { launcher });
   assert.equal(stopped.structuredContent.stopped, true);
   assert.equal(launcher.status().running, false);

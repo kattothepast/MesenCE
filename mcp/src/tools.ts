@@ -55,6 +55,7 @@ export const TOOL_FAMILIES = [
   "close_rom",
   "launch",
   "movie",
+  "rewind",
   "speed",
   "inspect",
   "run",

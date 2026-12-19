@@ -19,5 +19,7 @@ test("tools/list exposes only mesen_ names", () => {
   assert.ok(names.includes("mesen_profiler"));
   assert.equal(names.includes("mesen_script"), false);
   assert.ok(TOOL_FAMILIES.includes("step"));
+  assert.ok(TOOL_FAMILIES.includes("rewind"));
+  assert.ok(names.includes("mesen_rewind"));
   assert.ok(TOOL_FAMILIES.includes("events"));
 });
