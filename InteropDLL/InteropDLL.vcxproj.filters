@@ -22,6 +22,9 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="AutomationApiWrapper.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="DebugApiWrapper.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

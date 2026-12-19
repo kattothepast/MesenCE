@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- SDK 10 is not installed (dotnet version 9.0.318). UI targets net10.0; host uses the highest installed SDK. -->
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>Mesen.AutomationHost</RootNamespace>
+    <AssemblyName>AutomationHost</AssemblyName>
+    <AppendTargetFrameworkToOutputPath>true</AppendTargetFrameworkToOutputPath>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="PROTOCOL.md" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="CopyMesenCore" AfterTargets="Build">
+    <PropertyGroup>
+      <_MesenCoreRelease>$(MSBuildThisFileDirectory)..\bin\win-x64\Release\MesenCore.dll</_MesenCoreRelease>
+      <_MesenCoreDebug>$(MSBuildThisFileDirectory)..\bin\win-x64\Debug\MesenCore.dll</_MesenCoreDebug>
+      <_MesenCoreLinuxRelease>$(MSBuildThisFileDirectory)..\bin\linux-x64\Release\MesenCore.so</_MesenCoreLinuxRelease>
+      <_MesenCoreLinuxDebug>$(MSBuildThisFileDirectory)..\bin\linux-x64\Debug\MesenCore.so</_MesenCoreLinuxDebug>
+      <_MesenCoreLinuxObj>$(MSBuildThisFileDirectory)..\InteropDLL\obj.linux-x64\MesenCore.so</_MesenCoreLinuxObj>
+      <_MesenCoreLinuxArmRelease>$(MSBuildThisFileDirectory)..\bin\linux-arm64\Release\MesenCore.so</_MesenCoreLinuxArmRelease>
+      <_MesenCoreLinuxArmDebug>$(MSBuildThisFileDirectory)..\bin\linux-arm64\Debug\MesenCore.so</_MesenCoreLinuxArmDebug>
+      <_MesenCoreLinuxArmObj>$(MSBuildThisFileDirectory)..\InteropDLL\obj.linux-arm64\MesenCore.so</_MesenCoreLinuxArmObj>
+    </PropertyGroup>
+    <Copy SourceFiles="$(_MesenCoreRelease)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="Exists('$(_MesenCoreRelease)')" />
+    <Copy SourceFiles="$(_MesenCoreDebug)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="!Exists('$(_MesenCoreRelease)') And Exists('$(_MesenCoreDebug)')" />
+    <Copy SourceFiles="$(_MesenCoreLinuxRelease)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="Exists('$(_MesenCoreLinuxRelease)')" />
+    <Copy SourceFiles="$(_MesenCoreLinuxObj)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="!Exists('$(_MesenCoreLinuxRelease)') And Exists('$(_MesenCoreLinuxObj)')" />
+    <Copy SourceFiles="$(_MesenCoreLinuxDebug)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="!Exists('$(_MesenCoreLinuxRelease)') And !Exists('$(_MesenCoreLinuxObj)') And Exists('$(_MesenCoreLinuxDebug)')" />
+    <Copy SourceFiles="$(_MesenCoreLinuxArmRelease)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="!Exists('$(_MesenCoreLinuxRelease)') And !Exists('$(_MesenCoreLinuxObj)') And !Exists('$(_MesenCoreLinuxDebug)') And Exists('$(_MesenCoreLinuxArmRelease)')" />
+    <Copy SourceFiles="$(_MesenCoreLinuxArmObj)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="!Exists('$(_MesenCoreLinuxRelease)') And !Exists('$(_MesenCoreLinuxObj)') And !Exists('$(_MesenCoreLinuxDebug)') And !Exists('$(_MesenCoreLinuxArmRelease)') And Exists('$(_MesenCoreLinuxArmObj)')" />
+    <Copy SourceFiles="$(_MesenCoreLinuxArmDebug)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="!Exists('$(_MesenCoreLinuxRelease)') And !Exists('$(_MesenCoreLinuxObj)') And !Exists('$(_MesenCoreLinuxDebug)') And !Exists('$(_MesenCoreLinuxArmRelease)') And !Exists('$(_MesenCoreLinuxArmObj)') And Exists('$(_MesenCoreLinuxArmDebug)')" />
+  </Target>
+</Project>

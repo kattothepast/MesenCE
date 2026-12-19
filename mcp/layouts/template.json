@@ -1,0 +1,17 @@
+{
+  "name": "template",
+  "description": "Schema sample only, not a game map. Confirms the pipe on a core that has a snesWorkRam domain.",
+  "groups": {
+    "demo": {
+      "description": "Single-byte sanity check from snesWorkRam offset 0.",
+      "fields": [
+        {
+          "name": "first_byte",
+          "domain": "snesWorkRam",
+          "address": 0,
+          "width": "u8"
+        }
+      ]
+    }
+  }
+}

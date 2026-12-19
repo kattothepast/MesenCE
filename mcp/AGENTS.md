@@ -1,0 +1,49 @@
+# mcp-mesen agent notes
+
+This sidecar is game-agnostic. Drive MesenCE through `AutomationHost`; keep layouts, symbols, and ROM paths as inputs, not hardcoded titles.
+
+## Names and payloads
+
+- Tool names are `mesen_*` only.
+- Every tool returns `structuredContent` JSON plus one short text summary. An image block is included only when a screenshot or preview was requested.
+- Memory domains are Mesen names such as `snesWorkRam`.
+- Timing uses `master_clock` (and `master_clock_rate` from `mesen_get_info`).
+- Input uses 0-based `port` and lowercase button names from `mesen_get_info.buttons`.
+
+## Layouts and workflows
+
+- `mesen_layout` actions: `list|observe|write`. Layout fields use Mesen domain names.
+- `mesen_inspect`: read-only snapshot of requested slices plus `status`.
+- `mesen_run`: advance with optional input, `max_frames`, `wait_for`, or a breakpoint stop, then the inspect bundle.
+
+## HTTP
+
+Streamable HTTP binds loopback by default:
+
+- `GET /health`
+- `POST /mcp`
+- Default: `127.0.0.1:8767`
+- Override with `MESEN_HTTP_PORT` (and `MESEN_HTTP_HOST` for the loopback host)
+
+stdio remains the default transport when HTTP is not enabled.
+
+## Environment
+
+| Variable | Role |
+| --- | --- |
+| `MESEN_HOST` | Path to the AutomationHost binary |
+| `MESEN_HTTP_PORT` | HTTP port override; setting it enables HTTP |
+| `MESEN_HTTP_HOST` | HTTP bind host (loopback) |
+| `MESEN_LAYOUTS` | Directory of layout JSON files |
+| `MESEN_SYMBOLS` | Symbol file loaded at sidecar start |
+| `MESEN_CORE_PATH` | Path to `MesenCore.dll` or `MesenCore.so` |
+| `MESEN_TEST_ROM` | Optional ROM path for live host tests |
+
+## Unsupported slices
+
+- Visible windows (`mesen_launch` `visible: true`)
+- Lua / `mesen_script`
+- `frameskip` other than `0`
+- Layers on non-SNES consoles
+
+See `README.md` and `docs/HOST_CONTRACT.md` for launch paths, tool actions, and the host protocol.
