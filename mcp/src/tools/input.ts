@@ -1,6 +1,7 @@
 import type { Tool } from "@modelcontextprotocol/server";
 import { decodeWidth, widthBytes } from "../memory-ops.js";
 import { captureScreenshot } from "./core.js";
+import { actualFramesAdvanced, debuggerBroke, withReleasedPorts } from "../run-scope.js";
 import {
   hostCall,
   okStructured,
@@ -52,7 +53,7 @@ export const INPUT_TOOLS: Tool[] = [
   },
   {
     name: "mesen_play_input_sequence",
-    description: "Play per-frame input and advance one frame per entry. Returns status.",
+    description: "Play per-frame input and advance one frame per entry. Input applies only during this call and is released afterward without an extra frame. Returns status.",
     inputSchema: {
       type: "object",
       required: ["frames"],
@@ -173,51 +174,58 @@ export async function handleInputTool(
       let played = 0;
       let stopReason: string | undefined;
       let image: { type: "image"; data: string; mimeType: "image/png" } | undefined;
+      const touched = new Set<number>();
 
-      for (let i = 0; i < frames.length; i++) {
-        const fr = frames[i];
-        await hostCall(ctx, "play_input_sequence", "set_input", {
-          port: fr.port ?? 0,
-          buttons: normalizeButtons(fr.buttons ?? {}),
-        });
-        await hostCall(ctx, "play_input_sequence", "frame_advance", { count: 1 });
-        played++;
+      return await withReleasedPorts(ctx, "play_input_sequence", touched, async () => {
+        for (let i = 0; i < frames.length; i++) {
+          const fr = frames[i];
+          const port = fr.port ?? 0;
+          touched.add(port);
+          await hostCall(ctx, "play_input_sequence", "set_input", {
+            port,
+            buttons: normalizeButtons(fr.buttons ?? {}),
+          });
+          const adv = await hostCall<Record<string, unknown>>(ctx, "play_input_sequence", "frame_advance", { count: 1 });
+          played += actualFramesAdvanced(adv);
+          const broke = debuggerBroke(adv);
 
-        let changed = false;
-        if (stop) {
-          const domain = resolvedDomain(ctx, stop.domain);
-          const bytes = await readDomainBytes(ctx, domain, stop.address, widthBytes(stop.width));
-          const now = decodeWidth(bytes, stop.width);
-          if (baseline !== undefined && now !== baseline) {
-            changed = true;
-            stopReason = "memory_changed";
-          }
-        }
-
-        const isLast = i === frames.length - 1 || changed;
-        if (screenshotEvery !== undefined || observe.length > 0) {
-          if (changed || isLast || (screenshotEvery !== undefined && played % screenshotEvery === 0)) {
-            const rec: Record<string, unknown> = { frame_offset: played };
-            if (observe.length > 0) rec.memory = await observeMemory(ctx, observe);
-            if (screenshotEvery !== undefined && (changed || isLast || played % screenshotEvery === 0)) {
-              const shot = await captureScreenshot(ctx, tempScreenshotPath("obs"));
-              rec.path = shot.path;
-              rec.width = shot.width;
-              rec.height = shot.height;
-              if (shot.image && !image) image = shot.image;
+          let changed = false;
+          if (stop) {
+            const domain = resolvedDomain(ctx, stop.domain);
+            const bytes = await readDomainBytes(ctx, domain, stop.address, widthBytes(stop.width));
+            const now = decodeWidth(bytes, stop.width);
+            if (baseline !== undefined && now !== baseline) {
+              changed = true;
+              stopReason = "memory_changed";
             }
-            observations.push(rec);
           }
-        }
-        if (changed) break;
-      }
+          if (broke) stopReason = "breakpoint";
 
-      const status = await currentStatus(ctx);
-      return okStructured(
-        `played ${played} frame(s)${stopReason ? `, stopped: ${stopReason}` : ""}`,
-        { played, stop_reason: stopReason ?? null, observations, status },
-        image,
-      );
+          const isLast = i === frames.length - 1 || changed || broke;
+          if (screenshotEvery !== undefined || observe.length > 0) {
+            if (changed || broke || isLast || (screenshotEvery !== undefined && played % screenshotEvery === 0)) {
+              const rec: Record<string, unknown> = { frame_offset: played };
+              if (observe.length > 0) rec.memory = await observeMemory(ctx, observe);
+              if (screenshotEvery !== undefined && (changed || broke || isLast || played % screenshotEvery === 0)) {
+                const shot = await captureScreenshot(ctx, tempScreenshotPath("obs"));
+                rec.path = shot.path;
+                rec.width = shot.width;
+                rec.height = shot.height;
+                if (shot.image && !image) image = shot.image;
+              }
+              observations.push(rec);
+            }
+          }
+          if (changed || broke) break;
+        }
+
+        const status = await currentStatus(ctx);
+        return okStructured(
+          `played ${played} frame(s)${stopReason ? `, stopped: ${stopReason}` : ""}`,
+          { played, stop_reason: stopReason ?? null, observations, status },
+          image,
+        );
+      });
     }
 
     default:

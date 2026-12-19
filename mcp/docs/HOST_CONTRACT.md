@@ -13,7 +13,14 @@ The sidecar speaks that protocol directly with Mesen domain names and protocol v
 - Success: `{"id": number, "ok": true, "result": object}`
 - Error: `{"id": number, "ok": false, "error": {"code", "message", "hint"}}`
 
-The sidecar serializes calls (one in-flight request). Responses must echo `id`.
+The sidecar serializes host RPCs (one in-flight request) and serializes complete
+MCP tool calls per shared host, including scoped-input cleanup. Responses must
+echo `id`.
+
+If a client deadline expires, the sidecar does not retry the mutation. The
+connection is treated as uncertain until the host is restarted or reconnected.
+Client `frame_advance` deadlines are longer than the host per-frame timeout so
+the host can report a normal timeout first.
 
 ## Process launch
 
@@ -95,6 +102,13 @@ Tool names are `mesen_*` only. Memory domains are Mesen names such as
 `get_info.buttons`. `press_buttons` is a one-frame poke and does not advance a
 frame.
 
+Host `set_input` remains sticky: omitted buttons stay released only after the
+next `set_input` on that port. `mesen_run`, `mesen_wait_for`, and
+`mesen_play_input_sequence` apply their input only for that call. When the call
+ends they release only the ports they touched by sending `set_input` with empty
+buttons, and they do not advance a frame during that release. Nested
+`wait_for.hold_buttons` / `port` override top-level `mesen_run` defaults.
+
 ## Tool surface
 
 Primitives kept as their own tools: `ping`, `get_info`, `list_memory_domains`,
@@ -126,7 +140,11 @@ Workflows:
   plus `status`.
 - `mesen_run`: optional input sequence or held buttons, `max_frames`, `wait_for`,
   breakpoint stop, and the same inspect bundle. Stops at a confirmed pause and
-  reports why.
+  reports why. If both `wait_for` and `max_frames` are present, the wait uses
+  `wait_for.max_frames` and falls back to top-level `max_frames`. A run-owned
+  temporary breakpoint is removed after hit, miss, or failure.
+- `mesen_wait_for`: composed wait that uses actual `frames_advanced` and stops
+  on a debugger break instead of counting intended poll frames.
 
 Debugger tools: `mesen_step`, `mesen_eval`, `mesen_callstack`, `mesen_cpu_state`,
 `mesen_ppu_state`, `mesen_trace`, `mesen_freeze`, `mesen_access_counts`,

@@ -5,6 +5,7 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Mesen.AutomationHost.Tests
 {
@@ -29,6 +30,12 @@ namespace Mesen.AutomationHost.Tests
 				string romB = SnesTestRom.Write(Path.Combine(work, "roms"), "auto_b.sfc", "MESENCE AUTO B");
 				Run("snes_fixture", () => SnesFixture(hostPath, Path.Combine(work, "home-snes"), romA, romB));
 				Run("snes_debug", () => SnesDebug(hostPath, Path.Combine(work, "home-debug"), romA));
+				Run("snes_log_only_nmi_frame_advance", () => SnesLogOnlyNmiFrameAdvance(hostPath, Path.Combine(work, "home-log-only"), romA));
+				Run("snes_filter_miss_frame_advance", () => SnesFilterMissFrameAdvance(hostPath, Path.Combine(work, "home-filter-miss"), romA));
+				Run("snes_exact_nmi_frame_advance", () => SnesExactNmiFrameAdvance(hostPath, Path.Combine(work, "home-exact-nmi"), romA));
+				Run("snes_frame_end_breakpoint_continue", () => SnesFrameEndBreakpointContinue(hostPath, Path.Combine(work, "home-frame-end"), romA));
+				Run("snes_step_with_log_only_breakpoint", () => SnesStepWithLogOnlyBreakpoint(hostPath, Path.Combine(work, "home-step-log-only"), romA));
+				Run("snes_step_after_frame_advance", () => SnesStepAfterFrameAdvance(hostPath, Path.Combine(work, "home-step-after-advance"), romA));
 				Run("snes_missing_features", () => SnesMissingFeatures(hostPath, Path.Combine(work, "home-missing"), romA));
 				string? alttpEnv = Environment.GetEnvironmentVariable("MESEN_TEST_ROM");
 				string alttp = !string.IsNullOrWhiteSpace(alttpEnv)
@@ -288,6 +295,165 @@ namespace Mesen.AutomationHost.Tests
 			client.ShutdownAndWait(TimeSpan.FromSeconds(8));
 		}
 
+		private static void SettleSnes(HostClient client, string rom)
+		{
+			client.Call("load_rom", new Dictionary<string, object?> { ["path"] = rom });
+			JsonElement settled = client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 8, ["timeout_ms"] = 5000 });
+			Assert(settled.GetProperty("frames_advanced").GetUInt32() == 8, "settle frame_advance must complete 8 frames");
+			Assert(settled.GetProperty("paused").GetBoolean(), "settle frame_advance must leave the emulator paused");
+		}
+
+		private static void SnesLogOnlyNmiFrameAdvance(string hostPath, string home, string rom)
+		{
+			using HostClient client = HostClient.Start(hostPath, home);
+			SettleSnes(client, rom);
+
+			client.Call("add_breakpoint", new Dictionary<string, object?> {
+				["type"] = "exec",
+				["address"] = 0x8100,
+				["pause_on_hit"] = false,
+				["name"] = "nmi_log"
+			});
+
+			JsonElement advanced = client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 4, ["timeout_ms"] = 5000 });
+			Assert(advanced.GetProperty("frames_advanced").GetUInt32() == 4, "log-only NMI breakpoint must still advance 4 frames, got " + advanced.GetProperty("frames_advanced").GetUInt32());
+			Assert(advanced.GetProperty("paused").GetBoolean(), "log-only frame_advance must leave the emulator paused");
+			Assert(!advanced.GetProperty("debugger_break").GetBoolean(), "log-only hits must not report a debugger break");
+
+			JsonElement hits = client.Call("get_breakpoint_hits", new Dictionary<string, object?> { ["clear"] = true });
+			Assert(hits.GetProperty("hits").GetArrayLength() > 0, "log-only NMI breakpoint should record hits");
+
+			client.ShutdownAndWait(TimeSpan.FromSeconds(8));
+		}
+
+		private static void SnesFilterMissFrameAdvance(string hostPath, string home, string rom)
+		{
+			using HostClient client = HostClient.Start(hostPath, home);
+			SettleSnes(client, rom);
+
+			client.Call("add_breakpoint", new Dictionary<string, object?> {
+				["type"] = "write",
+				["address"] = 0x10,
+				["pause_on_hit"] = true,
+				["value"] = 0xFF,
+				["op"] = "eq",
+				["name"] = "wram_never"
+			});
+
+			JsonElement advanced = client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 4, ["timeout_ms"] = 5000 });
+			Assert(advanced.GetProperty("frames_advanced").GetUInt32() == 4, "filter-miss breakpoint must still advance 4 frames, got " + advanced.GetProperty("frames_advanced").GetUInt32());
+			Assert(advanced.GetProperty("paused").GetBoolean(), "filter-miss frame_advance must leave the emulator paused");
+			Assert(!advanced.GetProperty("debugger_break").GetBoolean(), "filter-miss hits must not report a debugger break");
+
+			JsonElement hits = client.Call("get_breakpoint_hits", new Dictionary<string, object?> { ["clear"] = true });
+			Assert(hits.GetProperty("hits").GetArrayLength() == 0, "filter-miss breakpoint should record no hits");
+
+			client.ShutdownAndWait(TimeSpan.FromSeconds(8));
+		}
+
+		private static void SnesExactNmiFrameAdvance(string hostPath, string home, string rom)
+		{
+			using HostClient client = HostClient.Start(hostPath, home);
+			SettleSnes(client, rom);
+			uint startFrame = client.Call("get_info").GetProperty("frame_count").GetUInt32();
+
+			client.Call("add_breakpoint", new Dictionary<string, object?> {
+				["type"] = "exec",
+				["address"] = 0x8100,
+				["pause_on_hit"] = true,
+				["pause_mode"] = "exact",
+				["name"] = "nmi_exact"
+			});
+
+			JsonElement advanced = client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 4, ["timeout_ms"] = 5000 });
+			uint framesAdvanced = advanced.GetProperty("frames_advanced").GetUInt32();
+			Assert(advanced.GetProperty("debugger_break").GetBoolean(), "exact NMI breakpoint must report a debugger break");
+			Assert(advanced.GetProperty("paused").GetBoolean(), "exact NMI breakpoint must leave the emulator paused");
+			Assert(framesAdvanced < 4, "exact NMI breakpoint must stop before completing all 4 frames, got " + framesAdvanced);
+			Assert(advanced.GetProperty("frame_count").GetUInt32() == startFrame + framesAdvanced, "exact stop must report the observed frames_advanced");
+
+			JsonElement hits = client.Call("get_breakpoint_hits", new Dictionary<string, object?> { ["clear"] = true });
+			Assert(hits.GetProperty("hits").GetArrayLength() > 0, "exact NMI breakpoint should record a hit");
+
+			client.ShutdownAndWait(TimeSpan.FromSeconds(8));
+		}
+
+		private static void SnesFrameEndBreakpointContinue(string hostPath, string home, string rom)
+		{
+			using HostClient client = HostClient.Start(hostPath, home);
+			SettleSnes(client, rom);
+
+			client.Call("add_breakpoint", new Dictionary<string, object?> {
+				["type"] = "exec",
+				["address"] = 0x8100,
+				["pause_on_hit"] = true,
+				["pause_mode"] = "frame_end",
+				["name"] = "nmi_frame_end"
+			});
+
+			JsonElement first = client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 4, ["timeout_ms"] = 5000 });
+			uint firstAdvanced = first.GetProperty("frames_advanced").GetUInt32();
+			Assert(first.GetProperty("debugger_break").GetBoolean(), "frame-end breakpoint must report a debugger break");
+			Assert(first.GetProperty("paused").GetBoolean(), "frame-end breakpoint must leave the emulator paused");
+			Assert(firstAdvanced >= 1, "frame-end breakpoint must finish the hit frame");
+			Assert(firstAdvanced < 4, "frame-end breakpoint must stop after the hit frame, got " + firstAdvanced);
+
+			JsonElement hits = client.Call("get_breakpoint_hits", new Dictionary<string, object?> { ["clear"] = true });
+			Assert(hits.GetProperty("hits").GetArrayLength() > 0, "frame-end breakpoint should record a hit");
+
+			JsonElement next = client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 4, ["timeout_ms"] = 5000 });
+			uint nextAdvanced = next.GetProperty("frames_advanced").GetUInt32();
+			Assert(next.GetProperty("paused").GetBoolean(), "following frame_advance must leave the emulator paused");
+			Assert(nextAdvanced >= 1, "following frame_advance must continue after a frame-end stop, got " + nextAdvanced);
+
+			client.ShutdownAndWait(TimeSpan.FromSeconds(8));
+		}
+
+		private static void SnesStepWithLogOnlyBreakpoint(string hostPath, string home, string rom)
+		{
+			using HostClient client = HostClient.Start(hostPath, home);
+			SettleSnes(client, rom);
+
+			client.Call("add_breakpoint", new Dictionary<string, object?> {
+				["type"] = "exec",
+				["address"] = 0x8100,
+				["pause_on_hit"] = false,
+				["name"] = "nmi_log_step"
+			});
+
+			JsonElement instruction = client.Call("step", new Dictionary<string, object?> { ["type"] = "instruction", ["count"] = 1, ["timeout_ms"] = 3000 });
+			Assert(instruction.GetProperty("status").GetProperty("paused").GetBoolean(), "instruction step must complete while a log-only breakpoint is armed");
+
+			JsonElement nmi = client.Call("step", new Dictionary<string, object?> { ["type"] = "nmi", ["count"] = 1, ["timeout_ms"] = 3000 });
+			Assert(nmi.GetProperty("status").GetProperty("paused").GetBoolean(), "nmi step must complete while a log-only breakpoint is armed");
+
+			JsonElement throughHandler = client.Call("step", new Dictionary<string, object?> { ["type"] = "instruction", ["count"] = 8, ["timeout_ms"] = 3000 });
+			Assert(throughHandler.GetProperty("status").GetProperty("paused").GetBoolean(), "multi-instruction step through the NMI handler must complete while a log-only breakpoint is armed");
+
+			JsonElement continued = client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 2, ["timeout_ms"] = 5000 });
+			Assert(continued.GetProperty("paused").GetBoolean(), "frame_advance after a mid-frame step must complete without runaway");
+			Assert(!continued.GetProperty("debugger_break").GetBoolean(), "log-only hits during the following frame_advance must not report a debugger break");
+
+			client.ShutdownAndWait(TimeSpan.FromSeconds(8));
+		}
+
+		private static void SnesStepAfterFrameAdvance(string hostPath, string home, string rom)
+		{
+			using HostClient client = HostClient.Start(hostPath, home);
+			SettleSnes(client, rom);
+
+			JsonElement advanced = client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 12, ["timeout_ms"] = 5000 });
+			Assert(advanced.GetProperty("frames_advanced").GetUInt32() == 12, "setup frame_advance must complete 12 frames");
+			Assert(advanced.GetProperty("paused").GetBoolean(), "setup frame_advance must leave the emulator paused");
+
+			for(int i = 0; i < 8; i++) {
+				JsonElement stepped = client.Call("step", new Dictionary<string, object?> { ["type"] = "instruction", ["count"] = 1, ["timeout_ms"] = 3000 });
+				Assert(stepped.GetProperty("status").GetProperty("paused").GetBoolean(), "instruction step after frame_advance must complete and stay paused");
+			}
+
+			client.ShutdownAndWait(TimeSpan.FromSeconds(8));
+		}
+
 		private static void AlttpSmoke(string hostPath, string home, string rom)
 		{
 			using HostClient client = HostClient.Start(hostPath, home);
@@ -409,6 +575,8 @@ namespace Mesen.AutomationHost.Tests
 
 	internal sealed class HostClient : IDisposable
 	{
+		private static readonly TimeSpan DefaultReadTimeout = TimeSpan.FromSeconds(20);
+
 		private readonly Process _process;
 		private readonly StreamWriter _stdin;
 		private readonly StreamReader _stdout;
@@ -494,14 +662,51 @@ namespace Mesen.AutomationHost.Tests
 			_stdin.WriteLine(line);
 			_stdin.Flush();
 
-			string? response = _stdout.ReadLine();
+			string? response = ReadLineWithDeadline(method, ReadTimeoutFor(parms));
 			if(response == null) {
 				throw new Exception("host closed stdout while waiting for " + method);
 			}
 			if(response.Length == 0 || response[0] != '{') {
 				throw new Exception("non-protocol stdout: " + response);
 			}
-			return JsonDocument.Parse(response);
+
+			JsonDocument doc = JsonDocument.Parse(response);
+			if(!doc.RootElement.TryGetProperty("id", out JsonElement responseId) || !IdsMatch(responseId, id)) {
+				string got = doc.RootElement.TryGetProperty("id", out JsonElement rawId) ? rawId.GetRawText() : "<missing>";
+				doc.Dispose();
+				throw new Exception(method + " response id mismatch: expected " + id + ", got " + got);
+			}
+			return doc;
+		}
+
+		private static TimeSpan ReadTimeoutFor(Dictionary<string, object?>? parms)
+		{
+			if(parms != null && parms.TryGetValue("timeout_ms", out object? timeoutObj) && timeoutObj != null) {
+				uint timeoutMs = Convert.ToUInt32(timeoutObj);
+				return TimeSpan.FromMilliseconds(timeoutMs + 8000);
+			}
+			return DefaultReadTimeout;
+		}
+
+		private string? ReadLineWithDeadline(string method, TimeSpan timeout)
+		{
+			Task<string?> read = Task.Run(() => _stdout.ReadLine());
+			if(!read.Wait(timeout)) {
+				try { _process.Kill(true); } catch { }
+				throw new Exception(method + " stdout read exceeded " + (int)timeout.TotalMilliseconds + "ms");
+			}
+			return read.Result;
+		}
+
+		private static bool IdsMatch(JsonElement responseId, int expected)
+		{
+			if(responseId.ValueKind == JsonValueKind.Number && responseId.TryGetInt32(out int numeric)) {
+				return numeric == expected;
+			}
+			if(responseId.ValueKind == JsonValueKind.String) {
+				return string.Equals(responseId.GetString(), expected.ToString(), StringComparison.Ordinal);
+			}
+			return false;
 		}
 
 		public void Dispose()

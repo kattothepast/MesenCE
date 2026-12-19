@@ -114,3 +114,59 @@ test("wait-for params and pattern parser still work", async () => {
   const field = loaded.layouts.get("alttpr").groups.core.fields[0];
   assert.equal(field.domain, "snesWorkRam");
 });
+
+test("overlapping HTTP tool calls serialize complete host sequences", async (t) => {
+  const calls = [];
+  const ram = Buffer.alloc(32, 0);
+  const transport = new MemoryTransport(async (req) => {
+    calls.push({ method: req.method, params: { ...(req.params ?? {}) } });
+    await new Promise((r) => setImmediate(r));
+    if (req.method === "ping") return { pong: true, protocol_version: 2 };
+    if (req.method === "get_info") {
+      return {
+        console: "snes",
+        domains: ["snesWorkRam"],
+        frame_count: 0,
+        paused: true,
+        status: { console: "snes", rom: "fake.sfc", frame: 0, paused: true, master_clock: 0, stop: { reason: "none", breakpoint_id: null } },
+      };
+    }
+    if (req.method === "read_range") {
+      const { address, length } = req.params;
+      return { data: ram.subarray(address, address + length).toString("base64") };
+    }
+    if (req.method === "set_input") return { port: req.params.port ?? 0 };
+    if (req.method === "frame_advance") {
+      return { frames_advanced: req.params.count ?? 1, debugger_break: false, paused: true };
+    }
+    if (req.method === "pause") return { status: { paused: true, frame: 0 } };
+    return {};
+  });
+  const bh = new HostClient({ timeoutMs: 5000 });
+  bh.attach(transport);
+  bh.setSystemId("snes");
+  const srv = await startHttpMcpServer({ host: "127.0.0.1", port: 0, bh, toolOpts: {} });
+  t.after(async () => {
+    await srv.close();
+    bh.detach();
+  });
+
+  const callRun = (id, button) =>
+    postMcp(srv.url, {
+      jsonrpc: "2.0",
+      id,
+      method: "tools/call",
+      params: { name: "mesen_run", arguments: { hold_buttons: [button], max_frames: 1 } },
+    });
+
+  const [a, b] = await Promise.all([callRun(11, "a"), callRun(12, "b")]);
+  assert.equal(a.status, 200, a.text);
+  assert.equal(b.status, 200, b.text);
+  const inputs = calls.filter((c) => c.method === "set_input");
+  const pressed = (c) => c.params.buttons && Object.values(c.params.buttons).some((v) => v === true);
+  const aHold = inputs.findIndex((c) => c.params.buttons?.a === true);
+  const aRelease = inputs.findIndex((c, i) => i > aHold && !pressed(c));
+  const bHold = inputs.findIndex((c) => c.params.buttons?.b === true);
+  assert.ok(aHold >= 0 && aRelease > aHold && bHold >= 0, JSON.stringify(inputs));
+  assert.ok(bHold > aRelease, `HTTP calls interleaved input: ${JSON.stringify(inputs.map((c) => c.params.buttons))}`);
+});

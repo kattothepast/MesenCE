@@ -60,7 +60,7 @@ function assertIntInRange(v: unknown, name: string, min: number, max: number): n
   return v;
 }
 
-function parseHoldButtons(
+export function parseHoldButtons(
   raw: unknown,
   validButtons: readonly string[],
 ): Record<string, boolean> {

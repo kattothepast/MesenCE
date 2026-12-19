@@ -103,9 +103,18 @@ Stops the current ROM. Result is `get_info` plus `status`.
 Hold-while-idle: after `load_rom`, `frame_advance`, `reset`, `load_state`, and `step`, the emulator is paused. `unpause` lets it run freely until `pause` or another holding command. Result includes `status`.
 
 ### `frame_advance`
-Params: `{ "count": 1, "timeout_ms": 30000 }`. Advances exactly `count` completed frames, or stops early on a debugger break. Returns only after those frames complete. Leaves the emulator paused.
+Params: `{ "count": 1, "timeout_ms": 30000 }`. Advances `count` completed frames, or stops early on a debugger break. Returns only after those frames complete or a break is reported. Leaves the emulator paused.
 
 Result: `{ "frames_advanced", "frame_count", "paused", "debugger_break", "status" }`.
+
+Stop and count rules:
+
+- `frames_advanced` is the observed frame-counter delta for this call, including a frame whose counter already incremented before a mid-frame stop.
+- If `frame_advance` starts mid-frame after a step or exact stop, completing the already-started frame still counts as reaching the frame boundary even when the counter does not increment again.
+- Log-only breakpoints (`pause_on_hit: false`) and filter misses record or ignore the hit, then continue the in-flight frame step. They do not set `debugger_break` and must still complete the requested `count`.
+- An exact breakpoint (`pause_mode: "exact"`) stops immediately, even if the SNES frame counter already incremented at vblank. `debugger_break` is true and `frames_advanced` may be less than `count`. A mid-frame exact pause is not treated as normal frame completion.
+- A frame-end breakpoint (`pause_mode: "frame_end"`) records the hit and stops after that frame completes. Multiple hits in the same frame coalesce into one stop. If the frame-end boundary is already armed, resume keeps that step and does not wait an extra frame. A later `frame_advance` continues from that pause.
+- `frame_advance` does not clear an unreported exact or frame-end stop at the start of the next internal frame iteration.
 
 ### `reset`
 Soft-resets the loaded ROM and leaves it paused. Result includes `status`.
@@ -145,6 +154,8 @@ Params: `{ "address", "count"? }`. `count` defaults to 16 (max 64). Result: `{ "
 ### `add_breakpoint` / `remove_breakpoint` / `list_breakpoints` / `get_breakpoint_hits`
 Same breakpoint policy as v1 (`type` `exec|read|write`, `pause_on_hit`, `pause_mode` `frame_end|exact`, optional value/mask/op filter). Hits include `id`, `type`, `addr`, `val`, `frame`, `cycle`, `scanline`, `master_clock`, `stop_kind`. `list_breakpoints` and `get_breakpoint_hits` paginate.
 
+When a hit is ignored by a filter, or `pause_on_hit` is false, the debugger resumes without cancelling an in-flight `frame_advance` or `step`. Exact hits pause at the instruction. Frame-end hits continue to the already armed frame boundary when `frame_advance` is in progress.
+
 ### `layers_get` / `layers_set`
 SNES layer toggles. Other consoles return `unsupported`.
 
@@ -155,7 +166,7 @@ SNES layer toggles. Other consoles return `unsupported`.
 Mesen movies and files accepted by the existing importer.
 
 ### `step`
-Params: `{ "type": "instruction"|"over"|"out"|"cpu_cycle"|"scanline"|"frame"|"nmi"|"irq", "count": 1, "timeout_ms": 5000 }`. Steps the main CPU and leaves the emulator paused. Result includes `status` with `stop.reason` `step`.
+Params: `{ "type": "instruction"|"over"|"out"|"cpu_cycle"|"scanline"|"frame"|"nmi"|"irq", "count": 1, "timeout_ms": 5000 }`. Steps the main CPU and leaves the emulator paused. Result includes `status` with `stop.reason` `step`. Completion is the new debugger break from this step, not a leftover pause from `frame_advance`. A WAI halt step may finish without advancing `master_clock`. A log-only or filter-miss breakpoint encountered during the step is resumed without cancelling the step request, so the step still completes instead of running until timeout.
 
 ### `eval`
 Params: `{ "expression": "a", "cpu"? }`. Result: `{ "value", "result_type", "ok" }`. `result_type` is `numeric`, `boolean`, `invalid`, `divide_by_0`, or `out_of_scope`.

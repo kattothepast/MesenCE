@@ -31,12 +31,19 @@ function findHost() {
   return HOST_CANDIDATES.find((p) => fs.existsSync(p)) ?? null;
 }
 
-test("live AutomationHost through MCP sidecar with SNES fixture", async (t) => {
+function requireLiveHost(t) {
   const host = findHost();
-  if (!host) {
-    t.skip("AutomationHost is not built");
-    return;
+  if (host) return host;
+  if (process.env.MESEN_HOST && process.env.MESEN_HOST.length > 0) {
+    assert.fail(`MESEN_HOST is set but AutomationHost was not found: ${process.env.MESEN_HOST}`);
   }
+  t.skip("AutomationHost is not built");
+  return null;
+}
+
+test("live AutomationHost through MCP sidecar with SNES fixture", async (t) => {
+  const host = requireLiveHost(t);
+  if (!host) return;
 
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "mesen-mcp-live-"));
   const rom = path.join(work, "auto_a.sfc");
@@ -92,8 +99,8 @@ test("live AutomationHost through MCP sidecar with SNES fixture", async (t) => {
     { launcher },
   );
   assert.equal(ran.structuredContent.status.paused, true);
-  assert.ok(["wait", "timeout", "max_frames"].includes(ran.structuredContent.stop_reason));
-  assert.ok(ran.structuredContent.reads[0].value >= counter);
+  assert.equal(ran.structuredContent.stop_reason, "wait");
+  assert.ok(ran.structuredContent.reads[0].value > counter);
 
   const shot = await handleToolCall("mesen_screenshot", { path: shotPath }, client, { launcher });
   const png = fs.readFileSync(shotPath);
@@ -167,12 +174,97 @@ test("live AutomationHost through MCP sidecar with SNES fixture", async (t) => {
   assert.equal(launcher.status().running, false);
 });
 
+async function startLiveFixture(t, title) {
+  const host = requireLiveHost(t);
+  if (!host) return null;
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "mesen-mcp-live-scope-"));
+  const rom = path.join(work, "auto_scope.sfc");
+  fs.writeFileSync(rom, buildSnesTestRom(title));
+  const client = new HostClient({ timeoutMs: 30000 });
+  const launcher = new MesenLauncher(client);
+  t.after(async () => {
+    await launcher.stop();
+    fs.rmSync(work, { recursive: true, force: true });
+  });
+  const launched = await handleToolCall(
+    "mesen_launch",
+    { action: "start", rom, exe: host, wait_ready: true, timeout_ms: 30000 },
+    client,
+    { launcher },
+  );
+  assert.equal(launched.structuredContent.ready, true);
+  await handleToolCall("mesen_frame_advance", { count: 2 }, client, { launcher });
+  return { client, launcher };
+}
+
+test("live log-only NMI breakpoint advances exactly 4 frames", async (t) => {
+  const live = await startLiveFixture(t, "MESENCE AUTO B");
+  if (!live) return;
+  const { client, launcher } = live;
+  const logOnly = await handleToolCall(
+    "mesen_breakpoint",
+    { action: "add", type: "exec", address: 0x8100, pause_on_hit: false, name: "nmi-log" },
+    client,
+    { launcher },
+  );
+  assert.match(String(logOnly.structuredContent.id), /bp-/);
+  const beforeLog = await handleToolCall("mesen_get_info", {}, client, { launcher });
+  const logAdvance = await handleToolCall("mesen_frame_advance", { count: 4 }, client, { launcher });
+  const afterLog = await handleToolCall("mesen_get_info", {}, client, { launcher });
+  assert.equal(logAdvance.structuredContent.frames_advanced, 4);
+  assert.equal(logAdvance.structuredContent.debugger_break, false);
+  assert.equal(afterLog.structuredContent.frame_count, beforeLog.structuredContent.frame_count + 4);
+  assert.equal(afterLog.structuredContent.paused, true);
+});
+
+test("live exact NMI breakpoint stops before 4 frames", async (t) => {
+  const live = await startLiveFixture(t, "MESENCE AUTO C");
+  if (!live) return;
+  const { client, launcher } = live;
+  const exact = await handleToolCall(
+    "mesen_breakpoint",
+    { action: "add", type: "exec", address: 0x8100, pause_on_hit: true, pause_mode: "exact", name: "nmi-exact" },
+    client,
+    { launcher },
+  );
+  const exactAdvance = await handleToolCall("mesen_frame_advance", { count: 4 }, client, { launcher });
+  assert.equal(exactAdvance.structuredContent.debugger_break, true);
+  assert.ok(exactAdvance.structuredContent.frames_advanced < 4);
+  const exactHits = await handleToolCall("mesen_breakpoint", { action: "hits", clear: true }, client, { launcher });
+  assert.ok(exactHits.structuredContent.hits.some((h) => h.id === exact.structuredContent.id || h.addr === 0x8100));
+});
+
+test("live scoped joypad hold writes WRAM 0x13 then releases", async (t) => {
+  const live = await startLiveFixture(t, "MESENCE AUTO D");
+  if (!live) return;
+  const { client, launcher } = live;
+  const held = await handleToolCall(
+    "mesen_run",
+    {
+      hold_buttons: ["b"],
+      max_frames: 6,
+      reads: [{ domain: "snesWorkRam", address: 0x13, width: "u8" }],
+    },
+    client,
+    { launcher },
+  );
+  assert.equal(held.structuredContent.stop_reason, "max_frames");
+  assert.equal(held.structuredContent.frames_advanced, 6);
+  assert.equal(held.structuredContent.reads[0].value, 128);
+
+  await handleToolCall("mesen_frame_advance", { count: 6 }, client, { launcher });
+  const released = await handleToolCall(
+    "mesen_read",
+    { domain: "snesWorkRam", address: 0x13, width: "u8" },
+    client,
+    { launcher },
+  );
+  assert.equal(released.structuredContent.value, 0);
+});
+
 test("ALTTP boot smoke through MCP when ROM exists", async (t) => {
-  const host = findHost();
-  if (!host) {
-    t.skip("AutomationHost is not built");
-    return;
-  }
+  const host = requireLiveHost(t);
+  if (!host) return;
   if (!fs.existsSync(ALTTP_ROM)) {
     t.skip("ALTTP ROM is not present");
     return;
