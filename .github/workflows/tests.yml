@@ -89,6 +89,20 @@ jobs:
             msvc-pgohelper-${{ runner.os }}-x64-Release-${{ steps.msvc.outputs.id }}-
             msvc-interop-${{ runner.os }}-x64-Release-${{ steps.msvc.outputs.id }}-
 
+      - name: Discard incremental LTCG state
+        shell: pwsh
+        run: |
+          # Incremental LTCG IPDB/IOBJ files are not portable across GitHub runners.
+          # A cache restored from a previous incremental link can fail with C1354.
+          $roots = @('Core/obj', 'InteropDLL/obj', 'SevenZip/obj', 'Utilities/obj', 'PGOHelper/obj')
+          foreach ($root in $roots) {
+            if (Test-Path $root) {
+              Get-ChildItem -Path $root -Recurse -File |
+                Where-Object { $_.Extension -in '.ipdb', '.iobj' } |
+                Remove-Item -Force
+            }
+          }
+
       - name: Build Mesen
         id: build-mesen
         run: msbuild Mesen.sln -nologo -m -p:Configuration=Release -p:Platform=x64 -t:PGOHelper
@@ -104,6 +118,8 @@ jobs:
             Utilities/obj/x64/Release
             PGOHelper/obj/x64/Release
             bin/win-x64/Release/*.lib
+            !**/*.ipdb
+            !**/*.iobj
           key: ${{ steps.msvc-cache.outputs.cache-primary-key }}
 
       - name: Checkout MesenTests repo
