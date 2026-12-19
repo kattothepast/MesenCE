@@ -15,7 +15,6 @@
 #include "Core/Shared/DebuggerRequest.h"
 #include "Core/Shared/Interfaces/IKeyManager.h"
 #include "Core/Shared/Interfaces/IMouseManager.h"
-#include "Core/Netplay/GameClient.h"
 #include "Utilities/ArchiveReader.h"
 #include "Utilities/FolderUtilities.h"
 #include "Utilities/StringUtilities.h"
@@ -86,7 +85,6 @@ extern "C"
 
 	DllExport bool __stdcall LoadRom(char* filename, char* patchFile)
 	{
-		_emu->GetGameClient()->Disconnect();
 		return _emu->LoadRom((VirtualFile)filename, patchFile ? (VirtualFile)patchFile : VirtualFile());
 	}
 
@@ -158,22 +156,17 @@ extern "C"
 
 	DllExport void __stdcall Stop()
 	{
-		_emu->GetGameClient()->Disconnect();
 		_emu->Stop(true);
 	}
 
 	DllExport void __stdcall Pause()
 	{
-		if(!_emu->GetGameClient()->Connected()) {
-			_emu->Pause();
-		}
+		_emu->Pause();
 	}
 
 	DllExport void __stdcall Resume()
 	{
-		if(!_emu->GetGameClient()->Connected()) {
-			_emu->Resume();
-		}
+		_emu->Resume();
 	}
 
 	DllExport bool __stdcall IsPaused()

@@ -51,10 +51,10 @@ jobs:
           # MSVC incremental builds are timestamp-based. Stamp each tracked native
           # input with its last commit time so restored obj/IPDB files stay newer
           # than unchanged sources after a fresh checkout.
-          $nativeRoots = @('Core/', 'InteropDLL/', 'Lua/', 'SevenZip/', 'Utilities/', 'PGOHelper/')
+          $nativeRoots = @('Core/', 'InteropDLL/', 'SevenZip/', 'Utilities/', 'PGOHelper/')
           $latest = @{}
           $commitTime = $null
-          git -c core.quotepath=false log --format='%ct' --name-only --first-parent --diff-merges=first-parent --diff-filter=ACDMRTUXB -- Core InteropDLL Lua SevenZip Utilities PGOHelper Mesen.sln |
+          git -c core.quotepath=false log --format='%ct' --name-only --first-parent --diff-merges=first-parent --diff-filter=ACDMRTUXB -- Core InteropDLL SevenZip Utilities PGOHelper Mesen.sln |
             ForEach-Object {
               $line = $_
               if ($line -match '^\d+$') { $commitTime = [int64]$line; return }
@@ -80,12 +80,11 @@ jobs:
           path: |
             Core/obj/x64/Release
             InteropDLL/obj/x64/Release
-            Lua/obj/x64/Release
             SevenZip/obj/x64/Release
             Utilities/obj/x64/Release
             PGOHelper/obj/x64/Release
             bin/win-x64/Release/*.lib
-          key: msvc-pgohelper-${{ runner.os }}-x64-Release-${{ steps.msvc.outputs.id }}-${{ hashFiles('Mesen.sln', 'Core/**', 'InteropDLL/**', 'Lua/**', 'SevenZip/**', 'Utilities/**', 'PGOHelper/**') }}
+          key: msvc-pgohelper-${{ runner.os }}-x64-Release-${{ steps.msvc.outputs.id }}-${{ hashFiles('Mesen.sln', 'Core/**', 'InteropDLL/**', 'SevenZip/**', 'Utilities/**', 'PGOHelper/**') }}
           restore-keys: |
             msvc-pgohelper-${{ runner.os }}-x64-Release-${{ steps.msvc.outputs.id }}-
             msvc-interop-${{ runner.os }}-x64-Release-${{ steps.msvc.outputs.id }}-
@@ -101,7 +100,6 @@ jobs:
           path: |
             Core/obj/x64/Release
             InteropDLL/obj/x64/Release
-            Lua/obj/x64/Release
             SevenZip/obj/x64/Release
             Utilities/obj/x64/Release
             PGOHelper/obj/x64/Release

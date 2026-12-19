@@ -5,7 +5,6 @@
 #include "Shared/Video/BaseVideoFilter.h"
 #include "Shared/EmuSettings.h"
 #include "Shared/Emulator.h"
-#include "Shared/RewindManager.h"
 #include "Shared/ColorUtilities.h"
 
 class SmsDefaultVideoFilter : public BaseVideoFilter

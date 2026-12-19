@@ -5,11 +5,11 @@
 #include "Shared/Emulator.h"
 #include "Shared/ColorUtilities.h"
 
-WsDefaultVideoFilter::WsDefaultVideoFilter(Emulator* emu, WsConsole* console, bool applyNtscFilter) : BaseVideoFilter(emu), _ntscFilter(emu)
+WsDefaultVideoFilter::WsDefaultVideoFilter(Emulator* emu, WsConsole* console, bool applyNtscFilter) : BaseVideoFilter(emu)
 {
+	(void)applyNtscFilter;
 	_emu = emu;
 	_console = console;
-	_applyNtscFilter = applyNtscFilter;
 	InitLookupTable();
 }
 
@@ -61,12 +61,6 @@ void WsDefaultVideoFilter::InitLookupTable()
 
 FrameInfo WsDefaultVideoFilter::GetFrameInfo()
 {
-	if(_applyNtscFilter) {
-		FrameInfo frameInfo;
-		frameInfo.Width = SNES_NTSC_OUT_WIDTH(_baseFrameInfo.Width);
-		frameInfo.Height = _baseFrameInfo.Height;
-		return frameInfo;
-	}
 	return BaseVideoFilter::GetFrameInfo();
 }
 
@@ -91,9 +85,5 @@ void WsDefaultVideoFilter::ApplyFilter(uint16_t* ppuOutputBuffer)
 
 	for(uint32_t i = 0, len = size.Height * size.Width; i < len; i++) {
 		out[i] = _calculatedPalette[ppuOutputBuffer[i]];
-	}
-
-	if(_applyNtscFilter) {
-		_ntscFilter.ApplyFilter(out, size.Width, size.Height, IsOddFrame());
 	}
 }

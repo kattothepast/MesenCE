@@ -12,7 +12,6 @@
 #include "Shared/BaseControlManager.h"
 #include "Shared/Interfaces/IBarcodeReader.h"
 #include "Shared/Interfaces/ITapeRecorder.h"
-#include "Netplay/GameClient.h"
 
 ShortcutKeyHandler::ShortcutKeyHandler(Emulator* emu)
 {
@@ -122,7 +121,6 @@ void ShortcutKeyHandler::ProcessRunSingleFrame()
 bool ShortcutKeyHandler::IsShortcutAllowed(EmulatorShortcut shortcut, uint32_t shortcutParam)
 {
 	bool isRunning = _emu->IsRunning();
-	bool isNetplayClient = _emu->GetGameClient()->Connected();
 	bool isMoviePlaying = _emu->GetMovieManager()->Playing();
 	bool isMovieRecording = _emu->GetMovieManager()->Recording();
 	bool isMovieActive = isMoviePlaying || isMovieRecording;
@@ -132,15 +130,15 @@ bool ShortcutKeyHandler::IsShortcutAllowed(EmulatorShortcut shortcut, uint32_t s
 		case EmulatorShortcut::Rewind:
 		case EmulatorShortcut::RewindTenSecs:
 		case EmulatorShortcut::RewindOneMin:
-			return isRunning && !isNetplayClient && !isMovieRecording;
+			return isRunning && !isMovieRecording;
 
 		case EmulatorShortcut::IncreaseSpeed:
 		case EmulatorShortcut::DecreaseSpeed:
 		case EmulatorShortcut::MaxSpeed:
-			return !isNetplayClient;
+			return true;
 
 		case EmulatorShortcut::Pause:
-			return isRunning && !isNetplayClient;
+			return isRunning;
 
 		case EmulatorShortcut::Reset:
 		case EmulatorShortcut::ExecReset:
@@ -148,17 +146,17 @@ bool ShortcutKeyHandler::IsShortcutAllowed(EmulatorShortcut shortcut, uint32_t s
 		case EmulatorShortcut::ExecPowerCycle:
 		case EmulatorShortcut::ReloadRom:
 		case EmulatorShortcut::ExecReloadRom:
-			return isRunning && !isNetplayClient && !isMoviePlaying;
+			return isRunning && !isMoviePlaying;
 
 		case EmulatorShortcut::PowerOff:
 		case EmulatorShortcut::ExecPowerOff:
-			return isRunning && !isNetplayClient;
+			return isRunning;
 
 		case EmulatorShortcut::TakeScreenshot:
 			return isRunning;
 
 		case EmulatorShortcut::ToggleCheats:
-			return !isNetplayClient && !isMovieActive;
+			return !isMovieActive;
 
 		case EmulatorShortcut::SelectSaveSlot1:
 		case EmulatorShortcut::SelectSaveSlot2:
@@ -202,10 +200,10 @@ bool ShortcutKeyHandler::IsShortcutAllowed(EmulatorShortcut shortcut, uint32_t s
 		case EmulatorShortcut::LoadStateFromFile:
 		case EmulatorShortcut::LoadState:
 		case EmulatorShortcut::LoadLastSession:
-			return isRunning && !isNetplayClient && !isMovieActive;
+			return isRunning && !isMovieActive;
 
 		case EmulatorShortcut::InputBarcode:
-			if(isRunning && !isNetplayClient && !isMoviePlaying) {
+			if(isRunning && !isMoviePlaying) {
 				shared_ptr<IConsole> console = _emu->GetConsole();
 				if(console) {
 					return console->GetControlManager()->GetControlDevice<IBarcodeReader>() != nullptr;
@@ -216,7 +214,7 @@ bool ShortcutKeyHandler::IsShortcutAllowed(EmulatorShortcut shortcut, uint32_t s
 		case EmulatorShortcut::RecordTape:
 		case EmulatorShortcut::StopRecordTape:
 		case EmulatorShortcut::LoadTape: {
-			if(isRunning && !isNetplayClient && !isMoviePlaying) {
+			if(isRunning && !isMoviePlaying) {
 				shared_ptr<IConsole> console = _emu->GetConsole();
 				if(console) {
 					shared_ptr<ITapeRecorder> recorder = console->GetControlManager()->GetControlDevice<ITapeRecorder>();

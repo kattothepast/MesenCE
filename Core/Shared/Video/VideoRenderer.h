@@ -6,24 +6,11 @@
 #include "Shared/Interfaces/IRenderingDevice.h"
 #include "Utilities/AutoResetEvent.h"
 #include "Utilities/SimpleLock.h"
-#include "Utilities/safe_ptr.h"
-
 class IRenderingDevice;
 class Emulator;
 class SystemHud;
 class DebugHud;
 class InputHud;
-
-class IVideoRecorder;
-enum class VideoCodec;
-
-struct RecordAviOptions
-{
-	VideoCodec Codec;
-	uint32_t CompressionLevel;
-	bool RecordSystemHud;
-	bool RecordInputHud;
-};
 
 class VideoRenderer
 {
@@ -44,9 +31,6 @@ private:
 	unique_ptr<InputHud> _inputHud;
 	SimpleLock _hudLock;
 
-	RenderSurfaceInfo _aviRecorderSurface = {};
-	RecordAviOptions _recorderOptions = {};
-
 	RenderSurfaceInfo _emuHudSurface = {};
 	RenderSurfaceInfo _scriptHudSurface = {};
 	bool _needScriptHudClear = false;
@@ -57,14 +41,10 @@ private:
 	RenderedFrame _lastFrame;
 	SimpleLock _frameLock;
 
-	safe_ptr<IVideoRecorder> _recorder;
-
 	void RenderThread();
 	bool DrawScriptHud(RenderedFrame& frame);
 
 	FrameInfo GetEmuHudSize(FrameInfo baseFrameSize);
-
-	void ProcessAviRecording(RenderedFrame& frame);
 
 public:
 	VideoRenderer(Emulator* emu);
@@ -84,8 +64,5 @@ public:
 	void RegisterRenderingDevice(IRenderingDevice* renderer);
 	void UnregisterRenderingDevice(IRenderingDevice* renderer);
 
-	void StartRecording(string filename, RecordAviOptions options);
-	void AddRecordingSound(int16_t* soundBuffer, uint32_t sampleCount, uint32_t sampleRate);
-	void StopRecording();
-	bool IsRecording();
+	bool IsRecording() { return false; }
 };

@@ -6,10 +6,10 @@
 #include "Shared/SettingTypes.h"
 #include "Shared/ColorUtilities.h"
 
-GbDefaultVideoFilter::GbDefaultVideoFilter(Emulator* emu, bool applyNtscFilter) : BaseVideoFilter(emu), _ntscFilter(emu)
+GbDefaultVideoFilter::GbDefaultVideoFilter(Emulator* emu, bool applyNtscFilter) : BaseVideoFilter(emu)
 {
+	(void)applyNtscFilter;
 	InitLookupTable();
-	_applyNtscFilter = applyNtscFilter;
 }
 
 FrameInfo GbDefaultVideoFilter::GetFrameInfo()
@@ -21,12 +21,6 @@ FrameInfo GbDefaultVideoFilter::GetFrameInfo()
 		frame.Height = 240;
 		return frame;
 	} else {
-		if(_applyNtscFilter) {
-			FrameInfo frameInfo;
-			frameInfo.Width = SNES_NTSC_OUT_WIDTH(_baseFrameInfo.Width);
-			frameInfo.Height = _baseFrameInfo.Height;
-			return frameInfo;
-		}
 		return BaseVideoFilter::GetFrameInfo();
 	}
 }
@@ -92,10 +86,6 @@ void GbDefaultVideoFilter::ApplyFilter(uint16_t* ppuOutputBuffer)
 		for(uint32_t j = 0; j < frame.Width; j++) {
 			out[i * _baseFrameInfo.Width + j] = GetPixel(ppuOutputBuffer, i * _baseFrameInfo.Width + j);
 		}
-	}
-
-	if(_applyNtscFilter) {
-		_ntscFilter.ApplyFilter(out, frame.Width, frame.Height, IsOddFrame());
 	}
 }
 

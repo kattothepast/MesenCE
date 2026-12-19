@@ -22,8 +22,6 @@
 #include "Shared/SystemActionManager.h"
 #include "Shared/TimingInfo.h"
 #include "Shared/HistoryViewer.h"
-#include "Netplay/GameServer.h"
-#include "Netplay/GameClient.h"
 #include "Shared/Interfaces/IConsole.h"
 #include "Shared/Interfaces/IBarcodeReader.h"
 #include "Shared/Interfaces/ITapeRecorder.h"
@@ -60,8 +58,6 @@ Emulator::Emulator()
 	  _cheatManager(new CheatManager(this)),
 	  _movieManager(new MovieManager(this)),
 	  _historyViewer(new HistoryViewer(this)),
-	  _gameServer(new GameServer(this)),
-	  _gameClient(new GameClient(this)),
 	  _rewindManager(new RewindManager(this)),
 	  _stats(new DebugStats())
 {
@@ -124,9 +120,6 @@ void Emulator::InitAudio()
 void Emulator::Release()
 {
 	Stop(true);
-
-	_gameClient->Disconnect();
-	_gameServer->StopServer();
 
 	_videoDecoder->StopThread();
 	_videoRenderer->StopThread();
