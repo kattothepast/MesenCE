@@ -29,6 +29,28 @@ The latest stable version is available from the [releases page on GitHub](https:
 
 See [COMPILING.md](COMPILING.md)
 
+## AutomationHost and MCP
+
+Headless automation lives in `AutomationHost/` and the `mcp-mesen` sidecar in `mcp/`. The host currently targets **net9.0**. HTTP for the sidecar defaults to `127.0.0.1:8767`.
+
+**Windows**
+
+1. Build InteropDLL with MSBuild, `Release` / `x64` (produces `MesenCore.dll`).
+2. `dotnet build AutomationHost/AutomationHost.csproj -c Release`
+
+**Linux**
+
+1. `make core` (produces `MesenCore.so`)
+2. `dotnet build AutomationHost/AutomationHost.csproj -c Release` (host binary is `AutomationHost`)
+
+**Sidecar**
+
+```bash
+cd mcp && npm install && npm run build && npm test
+```
+
+See [mcp/README.md](mcp/README.md) and [mcp/AGENTS.md](mcp/AGENTS.md).
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md)
