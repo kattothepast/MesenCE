@@ -4,10 +4,6 @@ Although MesenCE is currently GPL, we are interested in removing GPL code over t
 - **Your code is licensed under the MIT License.** You may explicitly provide it under additional optional licenses if you wish.
 - Your submission does not contain code that is incompatible with the MIT License. (For example, your submission may not be based on GPL code or include a GPL library.)
 
-# AI / LLM code
-
-**AI-generated code is prohibited.** While you may consult with LLMs, all submitted code must be written and understood by you, the contributor, to ensure accuracy and copyright integrity.
-
 # Style
 
 MesenCE requires a consistent style across the codebase. Most of this style is currently enforced with clang-format (for C++) and dotnet format (for C#), and these must be run on any code submitted to MesenCE. In Visual Studio, these can be configured to run automatically when saving. On other platforms, you can use these commands:

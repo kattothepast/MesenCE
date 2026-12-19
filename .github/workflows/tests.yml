@@ -7,6 +7,10 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
@@ -26,8 +30,83 @@ jobs:
         with:
           msbuild-architecture: x64
 
+      - name: Identify MSVC toolchain
+        id: msvc
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (!(Test-Path $vswhere)) { throw "vswhere.exe not found at $vswhere" }
+          $vsVersion = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion
+          $cl = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\cl.exe' |
+            Select-Object -First 1
+          $toolset = if ($cl) { Split-Path (Split-Path (Split-Path (Split-Path $cl))) -Leaf } else { 'unknown' }
+          $raw = "vs$vsVersion-msvc$toolset-$($env:ImageOS)-$($env:ImageVersion)-windows-2025-vs2026"
+          $id = ($raw -replace '[^A-Za-z0-9._-]', '-')
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "id=$id"
+          Write-Host "MSVC cache identity: $id"
+
+      - name: Normalize native source timestamps
+        shell: pwsh
+        run: |
+          # MSVC incremental builds are timestamp-based. Stamp each tracked native
+          # input with its last commit time so restored obj/IPDB files stay newer
+          # than unchanged sources after a fresh checkout.
+          $nativeRoots = @('Core/', 'InteropDLL/', 'Lua/', 'SevenZip/', 'Utilities/', 'PGOHelper/')
+          $latest = @{}
+          $commitTime = $null
+          git -c core.quotepath=false log --format='%ct' --name-only --first-parent --diff-merges=first-parent --diff-filter=ACDMRTUXB -- Core InteropDLL Lua SevenZip Utilities PGOHelper Mesen.sln |
+            ForEach-Object {
+              $line = $_
+              if ($line -match '^\d+$') { $commitTime = [int64]$line; return }
+              if ([string]::IsNullOrWhiteSpace($line) -or $null -eq $commitTime) { return }
+              $normalized = $line -replace '\\', '/'
+              $isNative = $normalized -eq 'Mesen.sln' -or ($nativeRoots | Where-Object { $normalized.StartsWith($_) })
+              if ($isNative -and -not $latest.ContainsKey($normalized)) {
+                $latest[$normalized] = $commitTime
+              }
+            }
+          foreach ($path in $latest.Keys) {
+            $fullPath = Join-Path $PWD $path
+            if (Test-Path -LiteralPath $fullPath -PathType Leaf) {
+              $stamp = [DateTimeOffset]::FromUnixTimeSeconds($latest[$path]).UtcDateTime
+              [System.IO.File]::SetLastWriteTimeUtc($fullPath, $stamp)
+            }
+          }
+
+      - name: Restore MSVC intermediates
+        id: msvc-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            Core/obj/x64/Release
+            InteropDLL/obj/x64/Release
+            Lua/obj/x64/Release
+            SevenZip/obj/x64/Release
+            Utilities/obj/x64/Release
+            PGOHelper/obj/x64/Release
+            bin/win-x64/Release/*.lib
+          key: msvc-pgohelper-${{ runner.os }}-x64-Release-${{ steps.msvc.outputs.id }}-${{ hashFiles('Mesen.sln', 'Core/**', 'InteropDLL/**', 'Lua/**', 'SevenZip/**', 'Utilities/**', 'PGOHelper/**') }}
+          restore-keys: |
+            msvc-pgohelper-${{ runner.os }}-x64-Release-${{ steps.msvc.outputs.id }}-
+            msvc-interop-${{ runner.os }}-x64-Release-${{ steps.msvc.outputs.id }}-
+
       - name: Build Mesen
-        run: msbuild Mesen.sln -nologo -m -p:Configuration=Release -p:Platform=x64 -t:Clean,PGOHelper
+        id: build-mesen
+        run: msbuild Mesen.sln -nologo -m -p:Configuration=Release -p:Platform=x64 -t:PGOHelper
+
+      - name: Save MSVC intermediates
+        if: steps.build-mesen.outcome == 'success' && steps.msvc-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            Core/obj/x64/Release
+            InteropDLL/obj/x64/Release
+            Lua/obj/x64/Release
+            SevenZip/obj/x64/Release
+            Utilities/obj/x64/Release
+            PGOHelper/obj/x64/Release
+            bin/win-x64/Release/*.lib
+          key: ${{ steps.msvc-cache.outputs.cache-primary-key }}
 
       - name: Checkout MesenTests repo
         uses: actions/checkout@v6
