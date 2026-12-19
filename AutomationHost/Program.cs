@@ -20,6 +20,9 @@ namespace Mesen.AutomationHost
 		[DllImport("kernel32.dll", SetLastError = true)]
 		private static extern bool DuplicateHandle(IntPtr hSourceProcessHandle, IntPtr hSourceHandle, IntPtr hTargetProcessHandle, out IntPtr lpTargetHandle, uint dwDesiredAccess, bool bInheritHandle, uint dwOptions);
 
+		[DllImport("libc", SetLastError = true)]
+		private static extern int dup(int fd);
+
 		private static int Main(string[] args)
 		{
 			Stream protocolOut = DuplicateStdout();
@@ -65,7 +68,7 @@ namespace Mesen.AutomationHost
 				ProtocolServer server = new(session, protocolIn, protocolOut);
 				return server.Run();
 			} catch(DllNotFoundException ex) {
-				Console.Error.WriteLine("[AutomationHost] MesenCore.dll was not found. Build InteropDLL (Release|x64) or set MESEN_CORE_PATH.");
+				Console.Error.WriteLine("[AutomationHost] MesenCore was not found. Build the native core or set MESEN_CORE_PATH.");
 				Console.Error.WriteLine(ex.Message);
 				return 3;
 			} catch(Exception ex) {
@@ -78,12 +81,20 @@ namespace Mesen.AutomationHost
 
 		private static Stream DuplicateStdout()
 		{
-			IntPtr stdout = GetStdHandle(StdOutputHandle);
-			IntPtr process = GetCurrentProcess();
-			if(!DuplicateHandle(process, stdout, process, out IntPtr duplicate, 0, false, 2)) {
+			if(OperatingSystem.IsWindows()) {
+				IntPtr stdout = GetStdHandle(StdOutputHandle);
+				IntPtr process = GetCurrentProcess();
+				if(!DuplicateHandle(process, stdout, process, out IntPtr duplicate, 0, false, 2)) {
+					throw new IOException("Failed to duplicate stdout for the protocol stream.");
+				}
+				return new FileStream(new SafeFileHandle(duplicate, true), FileAccess.Write);
+			}
+
+			int copy = dup(1);
+			if(copy < 0) {
 				throw new IOException("Failed to duplicate stdout for the protocol stream.");
 			}
-			return new FileStream(new SafeFileHandle(duplicate, true), FileAccess.Write);
+			return new FileStream(new SafeFileHandle((IntPtr)copy, true), FileAccess.Write);
 		}
 	}
 }
