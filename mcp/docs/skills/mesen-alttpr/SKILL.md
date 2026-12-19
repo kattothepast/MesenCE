@@ -1,46 +1,45 @@
 ---
 name: mesen-alttpr
-description: Use when testing, verifying, or debugging A Link to the Past / ALTTPR (or SNES/NES) ROM edits through the mcp-mesen MCP server. Keeps context usage low via layouts, mesen_inspect/mesen_run, memory snapshot diffs, and symbols.
+description: Use when testing, verifying, or debugging A Link to the Past / ALTTPR (or SNES/NES) ROM edits through the mcp-mesen MCP server.
 ---
 
 # Debugging ALTTPR with `mcp-mesen`
 
-## 1. First action & launch setup
+Headless only. Do not request `visible: true`, Lua/`mesen_script`, or retry a timed-out mutation. Load this skill from **one** path (installed junction **or** `../MesenCE/mcp/docs/skills/mesen-alttpr/SKILL.md`).
 
-- **Prefer existing tests first:** Before driving Mesen interactively, run the repository's existing pytest/test harness if one covers the check. For scripted runs, reuse `SeedSession` rather than writing ad-hoc `urllib` scripts. Reserve interactive MCP sessions for new repros the suite does not cover.
-- **Health-check before launching:** Check `GET http://127.0.0.1:8767/health` first. From the MesenCE repo root, start `npm --prefix mcp run start:http` only if it is down.
-- Launch headless with `mesen_launch(action="start", rom=..., mute=True, reuse=True, wait_ready=True)`. `visible: true` is unsupported (AutomationHost is headless). Persistent HTTP mode keeps the host open across calls.
-  - To switch ROMs without relaunching, call `mesen_load_rom`.
-- **Stop cleanly:** Call `mesen_launch` with `action: "stop"` only when you actually want to close the host; leave it running between sequential checks.
-- After load, prefer `mesen_inspect` / `mesen_run` over looping primitive tools.
+## 1. Matching repo test first
 
-## 2. Keep turns, latency, and token usage low
+Run the existing test before interactive MCP. Scripted runs reuse `SeedSession`. Use MCP only for a new check the suite does not cover.
 
-1. **Read named groups, not raw RAM dumps:** Call `mesen_layout` (`action: "list"`) once if needed, then `mesen_inspect` with `observe: { layout: "alttpr", group }` (or `mesen_layout` `observe`) on a single group of `alttpr` (`core`, `link`, `vitals`, `items`, `equipment`, `progress`). Layout file: `mcp/layouts/alttpr.json`. Domains use `snesWorkRam`. Only set `screenshot: true` when visual verification helps. Pass `raw: true` when you don't need enum/bitfield formatting.
-2. **Write via layouts:** Use `mesen_layout` (`action: "write"`, e.g. set `rupees` and `rupees_target`, grant `hookshot`, top off `hp`/`magic`) instead of computing raw WRAM offsets. For raw bytes use `mesen_read` / `mesen_write`.
-3. **Batch stepping with `mesen_run`:** Never loop `mesen_press_buttons` + `mesen_frame_advance(1)`. Use `mesen_run` with `hold_buttons`, `frames`, `wait_for`, `max_frames`, or a breakpoint stop; it returns the inspect bundle plus `stop_reason`. `hold_buttons` / `frames` apply only during that call and are released when it ends. Nested `wait_for.hold_buttons` and `wait_for.port` override top-level defaults. If both `wait_for` and `max_frames` are set, the wait uses `wait_for.max_frames` and treats top-level `max_frames` as the fallback. Prefer one of `frames`, `wait_for`, or `max_frames` for a given call. Put `screenshot: true` only when needed.
-4. **Hunt unknown addresses with snapshots:** Instead of calling `mesen_read` repeatedly, call `mesen_memory_snapshot` (`save`) → trigger the behavior → `mesen_memory_snapshot` (`diff` with `mode: "changed" | "increased" | "decreased"` and a tight `limit`). Delete snapshots when done.
-5. **Filter registers & breakpoints:** Pass `names` to `mesen_get_registers` (or `registers: ["PC", "A"]` on inspect/run) once you know the core's names. On hot addresses, pass `value`, `mask`, and `op` to `mesen_breakpoint` so non-matching hits are dropped.
+- **alttpr-baserom static:** `pytest tests -m "static and not slow" --skip-build` (no emulator).
+- **alttpr-baserom live:** `pytest tests -m emu -n 3 --dist loadfile --skip-build`. Reuse `tests/helpers/nav.py` and `SeedSession`.
+- **alttpr-python:** `python -m pytest test/emu -m emu` (or `uv run pytest test/emu -m emu`). Prefer `test/emu/session.py` `SeedSession`.
 
-## 3. Domains, input, PPU, symbols & breakpoints
+## 2. New interactive check
 
-- Memory domains are Mesen names: `snesWorkRam`, `snesVideoRam`, `snesCgRam`, `snesMemory`. `snesWorkRam` offsets are 0-based (`0x0000` = `$7E:0000`). CPU bus breakpoints use `scope: "snesMemory"`.
-- Input uses 0-based `port` and lowercase buttons from `mesen_get_info.buttons` (`a b x y l r up down left right select start`). `mesen_press_buttons` is a one-frame poke. Host `set_input` remains sticky; workflow tools release only the ports they touched.
-- `mesen_ppu_view` kinds: `tiles` | `tilemap` | `sprites` | `palette`. Default is structured metadata; `preview: true` attaches a PNG.
-- `mesen_state` actions: `save` | `load` | `list` | `delete` (named slots, optional file `path`).
-- If your build outputs a `.sym` file, load it once with `mesen_symbols` (`action: "load"`, `path`) or pass `MESEN_SYMBOLS`. Then pass `symbol` instead of `address` to `mesen_disassemble` and `mesen_breakpoint`, and use `lookup` / `list` / `clear`. Native debugger labels: `label_set` | `label_clear` | `label_lookup`.
-- `mesen_breakpoint` actions: `add` | `remove` | `list` | `hits`. Hits include `master_clock` (plus `cycle` / `scanline`). `pause_mode: "exact"` pauses at the hit; `"frame_end"` pauses at the end of the frame.
+1. `GET` `/health` (default `http://127.0.0.1:8767/health`; honor `MESEN_MCP_URL` / `MESEN_HTTP_PORT`). Reuse a healthy sidecar/host. If down, start from the sibling MesenCE tree (`MESEN_MCP_ROOT` or `../MesenCE`): `npm --prefix <mesen-root>/mcp run start:http`.
+2. `mesen_launch` `action: "start"`, `mute: true`, `reuse: true`, `wait_ready: true`. Switch ROMs with `mesen_load_rom`. Leave the host running between checks; `action: "stop"` only to close it.
+3. Take **one** small structured observation: `mesen_inspect` with `observe` as one `{ layout: "alttpr", group }` or an array of those groups (`core`, `link`, `vitals`, `items`, `equipment`, `progress`).
 
-## 4. Safe edit verification loop
+Do not loop `mesen_press_buttons` + `mesen_frame_advance`. Bundle input, wait, and observation in one `mesen_run` (same inspect slices, plus `stop_reason`).
 
-1. `mesen_state` (`action: "save"`) before risky writes or repro steps.
-2. `mesen_inspect` (`observe` `alttpr` `core`, and `link`/`vitals` if relevant).
-3. Apply inputs via `mesen_run` (`frames` or `wait_for`), or mutate state via `mesen_layout` `write`.
-4. Verify with `mesen_inspect` (add `screenshot: true` for visual checks), `mesen_ppu_view`, or `mesen_breakpoint` (`action: "hits"`).
-5. `mesen_state` (`action: "load"`) to roll back cleanly.
+- **Held input:** `hold_buttons` + `max_frames` (integer). Example: `{ "hold_buttons": ["a"], "max_frames": 8, "observe": { "layout": "alttpr", "group": "core" } }`.
+- **`frames`:** a per-frame sequence of `{ buttons, port? }` objects, used only when each frame needs its own input.
+- **Wait:** `wait_for` (nested `wait_for.max_frames` wins; top-level `max_frames` is the fallback).
+- When `mesen_run` or `mesen_wait_for` returns, touched ports are already released and the emulator is still on the stop frame. The next call can inspect or run immediately.
 
-## 5. Layer boundary
+## 3. Layouts, diffs, filters, rollback
 
-- **`mcp/` stays generic:** Layouts observe and write state (`mesen_layout` / inspect `observe`); they do not teleport or register game-specific warp tools.
-- **Seed warps & setup:** Seed warp and game-state setup helpers live in the sibling `alttpr-baserom` repo (`tests/helpers/nav.py`).
-- **`lttphack` is reference only:** The practice hack in a sibling `lttphack` checkout is an ASM reference only — do not vendor it into `mcp/` or patch it onto randomizer seeds.
+- `mesen_layout` `list` once if needed. Write named fields with `action: "write"`. `raw: true` skips enum/bitfield formatting. Layout: `mcp/layouts/alttpr.json`.
+- Unknown addresses: `mesen_memory_snapshot` `save` → trigger → `diff` (`changed` | `increased` | `decreased`, tight `limit`). Delete snapshots when done.
+- Pass `names` / inspect-run `registers` once names are known. On hot addresses, pass breakpoint `value`, `mask`, and `op`.
+- Domains: `snesWorkRam`, `snesVideoRam`, `snesCgRam`, `snesMemory`. `snesWorkRam` is 0-based. CPU bus breakpoints use `scope: "snesMemory"`. Input: 0-based `port`, lowercase buttons from `mesen_get_info.buttons`.
+- Load a `.sym` once (`mesen_symbols` `load` or `MESEN_SYMBOLS`), then pass `symbol` instead of `address`.
+- Durable rollback: named `mesen_state` slots (`save` / `load`). `mesen_rewind` or `mesen_step` `back_instruction` / `back_scanline` / `back_frame` only when recent paused history covers the request. Rewind requires pause and fails with `no_history`. History is cleared by `reset`, `load_state`, and `load_rom`.
+- Screenshots and PPU/event `preview` are opt-in. Default payloads stay structured.
+
+## 4. Layer boundary
+
+- `mcp/` stays generic: layouts observe/write; no warp tools.
+- Seed warps and game-state setup live in `alttpr-baserom` `tests/helpers/nav.py`.
+- Sibling `lttphack` is ASM reference only.
