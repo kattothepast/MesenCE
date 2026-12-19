@@ -14,8 +14,6 @@
 
 #include "NES/DefaultNesPpu.h"
 #include "NES/NsfPpu.h"
-#include "NES/HdPacks/HdNesPpu.h"
-#include "NES/HdPacks/HdBuilderPpu.h"
 
 #include "Shared/EmuSettings.h"
 #include "Shared/Video/VideoDecoder.h"
@@ -1313,7 +1311,7 @@ template<class T> void NesPpu<T>::SendFrame()
 	}
 
 	RenderedFrame frame(_currentOutputBuffer, NesConstants::ScreenWidth, NesConstants::ScreenHeight, 1.0, _frameCount, _console->GetControlManager()->GetPortStates(), videoPhase);
-	frame.Data = frameData; //HD packs
+	frame.Data = frameData;
 
 	if(_console->GetVsMainConsole() || _console->GetVsSubConsole()) {
 		SendFrameVsDualSystem(frame);
@@ -1757,13 +1755,3 @@ template NesPpu<NsfPpu>::NesPpu(NesConsole* console);
 template uint16_t* NesPpu<NsfPpu>::GetScreenBuffer(bool previousBuffer, bool processGrayscaleEmphasisBits);
 template void NesPpu<NsfPpu>::Exec();
 template uint32_t NesPpu<NsfPpu>::GetPixelBrightness(uint8_t x, uint8_t y);
-
-template NesPpu<HdNesPpu>::NesPpu(NesConsole* console);
-template uint16_t* NesPpu<HdNesPpu>::GetScreenBuffer(bool previousBuffer, bool processGrayscaleEmphasisBits);
-template void NesPpu<HdNesPpu>::Exec();
-template uint32_t NesPpu<HdNesPpu>::GetPixelBrightness(uint8_t x, uint8_t y);
-
-template NesPpu<HdBuilderPpu>::NesPpu(NesConsole* console);
-template uint16_t* NesPpu<HdBuilderPpu>::GetScreenBuffer(bool previousBuffer, bool processGrayscaleEmphasisBits);
-template void NesPpu<HdBuilderPpu>::Exec();
-template uint32_t NesPpu<HdBuilderPpu>::GetPixelBrightness(uint8_t x, uint8_t y);

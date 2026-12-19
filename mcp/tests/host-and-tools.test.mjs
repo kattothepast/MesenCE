@@ -656,6 +656,14 @@ test("frame_advance client timeout exceeds host per-frame budget", () => {
   assert.ok(timeout >= 60 * 30000, `expected per-frame host budget, got ${timeout}`);
 });
 
+test("rewind and step client timeouts exceed the host budget", () => {
+  const client = new HostClient({ timeoutMs: 10000 });
+  const rewindTimeout = client.getTimeoutForCall("rewind", { frames: 6, timeout_ms: 20000 });
+  const stepTimeout = client.getTimeoutForCall("step", { type: "back_frame", count: 1, timeout_ms: 15000 });
+  assert.ok(rewindTimeout > 20000, `rewind client timeout must outlive the host budget, got ${rewindTimeout}`);
+  assert.ok(stepTimeout > 15000, `step client timeout must outlive the host budget, got ${stepTimeout}`);
+});
+
 test("transport timeout does not retry, poisons the connection, and ignores late responses", async () => {
   let resolveLate;
   const late = new Promise((resolve) => {

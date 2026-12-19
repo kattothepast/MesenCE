@@ -11,7 +11,6 @@
 #include "SNES/BaseCartridge.h"
 #include "SNES/SpcFileData.h"
 #include "SNES/SnesDefaultVideoFilter.h"
-#include "SNES/SnesNtscFilter.h"
 #include "Gameboy/Gameboy.h"
 #include "Debugger/Debugger.h"
 #include "Debugger/DebugTypes.h"
@@ -278,20 +277,8 @@ void SnesConsole::SaveBattery()
 
 BaseVideoFilter* SnesConsole::GetVideoFilter(bool getDefaultFilter)
 {
-	if(getDefaultFilter || GetRomFormat() == RomFormat::Spc) {
-		return new SnesDefaultVideoFilter(_emu);
-	}
-
-	VideoFilterType filterType = _emu->GetSettings()->GetVideoConfig().VideoFilter;
-
-	switch(filterType) {
-		case VideoFilterType::NtscBlargg:
-		case VideoFilterType::NtscBisqwit:
-			return new SnesNtscFilter(_emu);
-
-		default:
-			return new SnesDefaultVideoFilter(_emu);
-	}
+	(void)getDefaultFilter;
+	return new SnesDefaultVideoFilter(_emu);
 }
 
 RomFormat SnesConsole::GetRomFormat()

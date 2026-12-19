@@ -14,6 +14,7 @@ class CodeDataLogger;
 class ITraceLogger;
 class PpuTools;
 class Emulator;
+class ISerializable;
 struct BaseState;
 enum class EventType;
 enum class MemoryOperationType;

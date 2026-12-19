@@ -105,6 +105,18 @@ export const LIFECYCLE_TOOLS: Tool[] = [
     },
   },
   {
+    name: "mesen_rewind",
+    description: "Commit the live emulator back by frame count. Requires pause and recorded history. Returns status.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        frames: { type: "integer", minimum: 1, maximum: 3600, default: 1 },
+        timeout_ms: { type: "integer", minimum: 1, default: 20000 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "mesen_speed",
     description: "Speed get|set. frameskip other than 0 is rejected.",
     inputSchema: {
@@ -307,6 +319,14 @@ export async function handleLifecycleTool(
         });
       }
       throw new Error(`movie requires action status, play, stop, save, or record (got ${String(p.action)})`);
+    }
+
+    case "rewind": {
+      const r = await hostCall<Record<string, unknown>>(ctx, "rewind", "rewind", {
+        frames: p.frames ?? 1,
+        timeout_ms: p.timeout_ms ?? 20000,
+      });
+      return okStructured(`rewind ${String(r.frames_rewound ?? p.frames ?? 1)}`, { ...r, status: r.status ?? await currentStatus(ctx) });
     }
 
     case "speed": {

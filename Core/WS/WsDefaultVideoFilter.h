@@ -1,7 +1,6 @@
 #pragma once
 #include "pch.h"
 #include "Shared/Video/BaseVideoFilter.h"
-#include "Shared/Video/GenericNtscFilter.h"
 
 class WsConsole;
 class Emulator;
@@ -15,9 +14,6 @@ private:
 	VideoConfig _videoConfig = {};
 
 	bool _adjustColors = false;
-
-	bool _applyNtscFilter = false;
-	GenericNtscFilter _ntscFilter;
 
 	void InitLookupTable();
 

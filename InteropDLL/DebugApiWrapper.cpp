@@ -15,7 +15,6 @@
 #include "Core/Debugger/CodeDataLogger.h"
 #include "Core/Debugger/CallstackManager.h"
 #include "Core/Debugger/LabelManager.h"
-#include "Core/Debugger/ScriptManager.h"
 #include "Core/Debugger/Profiler.h"
 #include "Core/Debugger/IAssembler.h"
 #include "Core/Debugger/BaseEventManager.h"
@@ -456,18 +455,24 @@ extern "C"
 
 	DllExport int32_t __stdcall LoadScript(char* name, char* path, char* content, int32_t scriptId)
 	{
-		return WithTool(int32_t, GetScriptManager(), LoadScript(name, path, content, scriptId));
+		(void)name;
+		(void)path;
+		(void)content;
+		(void)scriptId;
+		return -1;
 	}
 
 	DllExport void __stdcall RemoveScript(int32_t scriptId)
 	{
-		WithToolVoid(GetScriptManager(), RemoveScript(scriptId));
+		(void)scriptId;
 	}
 
 	DllExport void __stdcall GetScriptLog(int32_t scriptId, char* outScriptLog, uint32_t maxLength)
 	{
-		string log = WithTool(string, GetScriptManager(), GetScriptLog(scriptId));
-		StringUtilities::CopyToBuffer(log, outScriptLog, maxLength);
+		(void)scriptId;
+		if(outScriptLog && maxLength > 0) {
+			outScriptLog[0] = 0;
+		}
 	}
 
 	DllExport uint32_t __stdcall AssembleCode(CpuType cpuType, char* code, uint32_t startAddress, int16_t* assembledOutput)

@@ -33,7 +33,13 @@
 #include "Core/Debugger/IAssembler.h"
 #include "Core/Debugger/Profiler.h"
 #include "Core/Debugger/DebugUtilities.h"
+#include "Core/Debugger/StepBackManager.h"
 #include "Core/Shared/CheatManager.h"
+#include "Core/Shared/RewindManager.h"
+#include "Core/Shared/RewindData.h"
+#include "Core/Shared/BaseControlDevice.h"
+#include "Core/Shared/Interfaces/IInputProvider.h"
+#include "Core/Shared/Movies/MovieManager.h"
 #include "Core/NES/NesTypes.h"
 #include "Core/NES/Debugger/NesEventManager.h"
 #include "Core/NES/Debugger/NesPpuTools.h"
@@ -58,6 +64,7 @@
 #include <cctype>
 #include <condition_variable>
 #include <cstring>
+#include <deque>
 #include <functional>
 #include <mutex>
 #include <sstream>
@@ -102,6 +109,15 @@ struct AutomationFrameAdvanceResult
 	uint32_t Paused;
 	uint32_t DebuggerBreak;
 	uint32_t TimedOut;
+};
+
+struct AutomationRewindInfo
+{
+	uint32_t Enabled;
+	uint32_t BufferMb;
+	uint32_t HistoryFrames;
+	uint32_t HistoryBlocks;
+	uint32_t MemoryBytes;
 };
 
 struct AutomationScreenshotInfo
@@ -1139,6 +1155,58 @@ static bool WaitUntil(const std::function<bool()>& predicate, uint32_t timeoutMs
 	return true;
 }
 
+static uint32_t AutomationHistoryFrames()
+{
+	if(!_emu || !_emu->IsRunning()) {
+		return 0;
+	}
+	uint32_t frames = 0;
+	deque<RewindData> history = _emu->GetRewindManager()->GetHistory();
+	for(RewindData& block : history) {
+		if(block.FrameCount > 0) {
+			frames += (uint32_t)block.FrameCount;
+		}
+	}
+	return frames;
+}
+
+class AutomationReplayInput : public IInputProvider
+{
+public:
+	deque<ControlDeviceState> Logs[BaseControlDevice::PortCount];
+
+	bool SetInput(BaseControlDevice* device) override
+	{
+		uint8_t port = device->GetPort();
+		if(port >= BaseControlDevice::PortCount || Logs[port].empty()) {
+			return false;
+		}
+		device->SetRawState(Logs[port].front());
+		Logs[port].pop_front();
+		return true;
+	}
+};
+
+static bool AutomationAdvanceReplayFrame(uint32_t timeoutMs)
+{
+	_automationState->ClearBreak();
+	_emu->PauseOnNextFrame();
+	bool ok = WaitUntil([&]() {
+		if(!_emu->IsRunning()) {
+			return true;
+		}
+		if(!_emu->IsPaused()) {
+			return false;
+		}
+		if(_automationState->HasExactBreak()) {
+			return true;
+		}
+		return _automationState->HasBreak();
+	},
+		timeoutMs);
+	return ok && !_automationState->HasExactBreak() && !_automationState->HasFrameEndBreak();
+}
+
 static string ReadSaveStateRomName(istream& stream)
 {
 	char header[3] = {};
@@ -1238,6 +1306,7 @@ extern "C"
 		settings->SetFlagState(EmulationFlags::MaximumSpeed, true);
 		settings->SetFlagState(EmulationFlags::OutputToStdout, false);
 		settings->SetDebuggerFlag(DebuggerFlags::SnesDebuggerEnabled, true);
+		settings->GetPreferences().RewindBufferSize = 64;
 
 		DebugConfig debugCfg = settings->GetDebugConfig();
 		debugCfg.DisassembleUnidentifiedData = true;
@@ -1308,6 +1377,7 @@ extern "C"
 		}
 		AutomationPause();
 		_emu->Reset();
+		_emu->GetRewindManager()->InitHistory();
 		_automationState->Invalidate();
 		AutomationPause();
 	}
@@ -1400,6 +1470,9 @@ extern "C"
 			return false;
 		}
 		_emu->GetVideoDecoder()->WaitForAsyncFrameDecode();
+		if(outHash && maxLength > 0) {
+			memset(outHash, 0, maxLength);
+		}
 		return _automationState->GetHash(outHash, maxLength, frameIndex);
 	}
 
@@ -1484,6 +1557,7 @@ extern "C"
 			loaded = _emu->GetSaveStateManager()->LoadState(stream);
 		}
 		if(loaded) {
+			_emu->GetRewindManager()->InitHistory();
 			_automationState->Invalidate();
 			_emu->GetVideoDecoder()->WaitForAsyncFrameDecode();
 		}
@@ -1509,6 +1583,7 @@ extern "C"
 
 		bool loaded = _emu->GetSaveStateManager()->LoadState(string(filepath), false);
 		if(loaded) {
+			_emu->GetRewindManager()->InitHistory();
 			_automationState->Invalidate();
 			_emu->GetVideoDecoder()->WaitForAsyncFrameDecode();
 		}
@@ -1842,21 +1917,29 @@ extern "C"
 		return n;
 	}
 
-	DllExport bool __stdcall AutomationStep(uint32_t type, uint32_t count, uint32_t timeoutMs)
+	DllExport bool __stdcall AutomationStep(uint32_t type, uint32_t count, uint32_t timeoutMs, uint32_t& error)
 	{
 		EnsureAutomationState();
+		error = 0;
 		Debugger* dbg = GetAutomationDebugger();
 		if(!dbg || !_emu->IsRunning()) {
+			error = 5;
 			return false;
 		}
 		if(count == 0) {
 			count = 1;
 		}
+		bool stepBack = type >= 8 && type <= 10;
 		if(timeoutMs == 0) {
-			timeoutMs = 5000;
+			timeoutMs = stepBack ? 15000 : 5000;
+		}
+		if(stepBack && AutomationHistoryFrames() == 0) {
+			error = 2;
+			return false;
 		}
 		CpuType cpu = dbg->GetMainCpuType();
 		StepType stepType = StepType::Step;
+		int32_t stepCount = (int32_t)count;
 		switch(type) {
 			case 1: stepType = StepType::StepOver; break;
 			case 2: stepType = StepType::StepOut; break;
@@ -1865,23 +1948,150 @@ extern "C"
 			case 5: stepType = StepType::PpuFrame; break;
 			case 6: stepType = StepType::RunToNmi; break;
 			case 7: stepType = StepType::RunToIrq; break;
+			case 8:
+				stepType = StepType::StepBack;
+				stepCount = (int32_t)StepBackType::Instruction;
+				break;
+			case 9:
+				stepType = StepType::StepBack;
+				stepCount = (int32_t)StepBackType::Scanline;
+				break;
+			case 10:
+				stepType = StepType::StepBack;
+				stepCount = (int32_t)StepBackType::Frame;
+				break;
 			default: stepType = StepType::Step; break;
 		}
-		_automationState->ClearBreak();
-		dbg->Step(cpu, (int32_t)count, stepType, BreakSource::Unspecified);
-		bool ok = WaitUntil([&]() {
-			Debugger* d = GetAutomationDebugger();
-			if(!_emu->IsRunning()) {
-				return true;
+
+		uint32_t repeats = stepBack ? count : 1;
+		if(!stepBack) {
+			stepCount = (int32_t)count;
+		}
+		for(uint32_t i = 0; i < repeats; i++) {
+			_automationState->ClearBreak();
+			dbg->Step(cpu, stepCount, stepType, BreakSource::Unspecified);
+			bool ok = WaitUntil([&]() {
+				Debugger* d = GetAutomationDebugger();
+				if(!_emu->IsRunning()) {
+					return true;
+				}
+				//A leftover pause from the previous break is still paused, but ClearBreak()
+				//dropped that notification. The step is done only after a new CodeBreak.
+				//WAI/STP halt steps can complete without advancing the master clock.
+				return d && d->IsPaused() && _automationState->HasBreak();
+			},
+				timeoutMs);
+			if(!ok) {
+				error = 1;
+				AutomationPause();
+				return false;
 			}
-			//A leftover pause from the previous break is still paused, but ClearBreak()
-			//dropped that notification. The step is done only after a new CodeBreak.
-			//WAI/STP halt steps can complete without advancing the master clock.
-			return d && d->IsPaused() && _automationState->HasBreak();
-		},
-			timeoutMs);
+		}
 		AutomationPause();
-		return ok;
+		return true;
+	}
+
+	DllExport void __stdcall AutomationGetRewindInfo(AutomationRewindInfo& info)
+	{
+		EnsureAutomationState();
+		memset(&info, 0, sizeof(info));
+		if(!_emu->IsRunning()) {
+			return;
+		}
+		info.Enabled = _emu->GetSettings()->GetPreferences().RewindBufferSize > 0 ? 1 : 0;
+		info.BufferMb = _emu->GetSettings()->GetPreferences().RewindBufferSize;
+		info.HistoryFrames = AutomationHistoryFrames();
+		RewindStats stats = _emu->GetRewindManager()->GetStats();
+		info.HistoryBlocks = stats.HistorySize;
+		info.MemoryBytes = stats.MemoryUsage;
+	}
+
+	DllExport bool __stdcall AutomationRewind(uint32_t frames, uint32_t timeoutMs, uint32_t& error)
+	{
+		EnsureAutomationState();
+		error = 0;
+		if(!_emu->IsRunning()) {
+			error = 5;
+			return false;
+		}
+		if(!_emu->IsPaused()) {
+			error = 3;
+			return false;
+		}
+		MovieManager* movies = _emu->GetMovieManager();
+		if(movies && (movies->Playing() || movies->Recording())) {
+			error = 4;
+			return false;
+		}
+		if(frames == 0) {
+			frames = 1;
+		}
+		if(timeoutMs == 0) {
+			timeoutMs = 20000;
+		}
+		if(AutomationHistoryFrames() < frames) {
+			error = 2;
+			return false;
+		}
+
+		RewindManager* rewind = _emu->GetRewindManager();
+		deque<RewindData> history = rewind->GetHistory();
+		int32_t block = (int32_t)history.size() - 1;
+		uint32_t remaining = frames;
+		uint32_t framesIntoBlock = 0;
+		while(block >= 0) {
+			uint32_t inBlock = history[block].FrameCount > 0 ? (uint32_t)history[block].FrameCount : 0;
+			if(inBlock >= remaining) {
+				framesIntoBlock = inBlock - remaining;
+				remaining = 0;
+				break;
+			}
+			remaining -= inBlock;
+			block--;
+		}
+		if(remaining > 0 || block < 0 || history[block].GetStateSize() == 0) {
+			error = 2;
+			return false;
+		}
+
+		AutomationPause();
+		{
+			auto lock = _emu->AcquireLock();
+			history[block].LoadState(_emu.get(), history, block, true);
+		}
+		_automationState->Invalidate();
+		_automationState->ClearBreak();
+
+		AutomationReplayInput replay;
+		if(framesIntoBlock > 0) {
+			for(int port = 0; port < BaseControlDevice::PortCount; port++) {
+				deque<ControlDeviceState>& logs = history[block].InputLogs[port];
+				uint32_t keep = framesIntoBlock;
+				if(logs.size() < keep) {
+					keep = (uint32_t)logs.size();
+				}
+				for(uint32_t i = 0; i < keep; i++) {
+					replay.Logs[port].push_back(logs[i]);
+				}
+			}
+			_emu->RegisterInputProvider(&replay);
+			for(uint32_t i = 0; i < framesIntoBlock; i++) {
+				if(!AutomationAdvanceReplayFrame(timeoutMs)) {
+					_emu->UnregisterInputProvider(&replay);
+					error = 1;
+					AutomationPause();
+					return false;
+				}
+			}
+			_emu->UnregisterInputProvider(&replay);
+		}
+
+		rewind->InitHistory();
+		_automationState->Invalidate();
+		_automationState->ClearBreak();
+		AutomationPause();
+		_emu->GetVideoDecoder()->WaitForAsyncFrameDecode();
+		return true;
 	}
 
 	DllExport bool __stdcall AutomationEval(const char* expression, int64_t& value, int32_t& resultType)

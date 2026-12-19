@@ -11,7 +11,6 @@
 #include "Shared/RenderedFrame.h"
 #include "Shared/EventType.h"
 #include "Debugger/Debugger.h"
-#include "Netplay/GameClient.h"
 #include "Shared/Video/VideoDecoder.h"
 #include "Shared/Video/VideoRenderer.h"
 #include "Shared/Video/BaseVideoFilter.h"
@@ -157,9 +156,6 @@ bool SaveStateManager::LoadState(istream& stream)
 	if(!_emu->IsRunning()) {
 		//Can't load a state if no game is running
 		return false;
-	} else if(_emu->GetGameClient()->Connected()) {
-		MessageManager::DisplayMessage("Netplay", "NetplayNotAllowed");
-		return false;
 	}
 
 	char header[3];
@@ -210,10 +206,7 @@ bool SaveStateManager::LoadState(istream& stream)
 			//(Note: Loading a state is disabled in the UI while a movie is playing/recording)
 			_emu->GetMovieManager()->Stop();
 
-			if(_emu->IsPaused() && !_emu->GetVideoRenderer()->IsRecording()) {
-				//Only send the saved frame if the emulation is paused and no avi recording is in progress
-				//Otherwise the avi recorder will receive an extra frame that has no sound, which will
-				//create a video vs audio desync in the avi file.
+			if(_emu->IsPaused()) {
 				_emu->GetVideoDecoder()->UpdateFrame(frame, true, false);
 			}
 			return true;

@@ -109,18 +109,6 @@
     <ClInclude Include="Debugger\LabelManager.h">
       <Filter>Debugger</Filter>
     </ClInclude>
-    <ClCompile Include="Debugger\LuaApi.cpp">
-      <Filter>Debugger</Filter>
-    </ClCompile>
-    <ClInclude Include="Debugger\LuaApi.h">
-      <Filter>Debugger</Filter>
-    </ClInclude>
-    <ClCompile Include="Debugger\LuaCallHelper.cpp">
-      <Filter>Debugger</Filter>
-    </ClCompile>
-    <ClInclude Include="Debugger\LuaCallHelper.h">
-      <Filter>Debugger</Filter>
-    </ClInclude>
     <ClCompile Include="Debugger\MemoryAccessCounter.cpp">
       <Filter>Debugger</Filter>
     </ClCompile>
@@ -143,24 +131,6 @@
       <Filter>Debugger</Filter>
     </ClCompile>
     <ClInclude Include="Debugger\Profiler.h">
-      <Filter>Debugger</Filter>
-    </ClInclude>
-    <ClCompile Include="Debugger\ScriptHost.cpp">
-      <Filter>Debugger</Filter>
-    </ClCompile>
-    <ClInclude Include="Debugger\ScriptHost.h">
-      <Filter>Debugger</Filter>
-    </ClInclude>
-    <ClCompile Include="Debugger\ScriptingContext.cpp">
-      <Filter>Debugger</Filter>
-    </ClCompile>
-    <ClInclude Include="Debugger\ScriptingContext.h">
-      <Filter>Debugger</Filter>
-    </ClInclude>
-    <ClCompile Include="Debugger\ScriptManager.cpp">
-      <Filter>Debugger</Filter>
-    </ClCompile>
-    <ClInclude Include="Debugger\ScriptManager.h">
       <Filter>Debugger</Filter>
     </ClInclude>
     <ClInclude Include="Debugger\TraceLogFileSaver.h">
@@ -304,12 +274,6 @@
     <ClInclude Include="NES\NesMemoryManager.h">
       <Filter>NES</Filter>
     </ClInclude>
-    <ClCompile Include="NES\NesNtscFilter.cpp">
-      <Filter>NES</Filter>
-    </ClCompile>
-    <ClInclude Include="NES\NesNtscFilter.h">
-      <Filter>NES</Filter>
-    </ClInclude>
     <ClCompile Include="NES\NesPpu.cpp">
       <Filter>NES</Filter>
     </ClCompile>
@@ -333,72 +297,6 @@
     </ClInclude>
     <ClInclude Include="NES\RomData.h">
       <Filter>NES</Filter>
-    </ClInclude>
-    <ClInclude Include="Netplay\ClientConnectionData.h">
-      <Filter>Netplay</Filter>
-    </ClInclude>
-    <ClInclude Include="Netplay\ForceDisconnectMessage.h">
-      <Filter>Netplay</Filter>
-    </ClInclude>
-    <ClCompile Include="Netplay\GameClient.cpp">
-      <Filter>Netplay</Filter>
-    </ClCompile>
-    <ClInclude Include="Netplay\GameClient.h">
-      <Filter>Netplay</Filter>
-    </ClInclude>
-    <ClCompile Include="Netplay\GameClientConnection.cpp">
-      <Filter>Netplay</Filter>
-    </ClCompile>
-    <ClInclude Include="Netplay\GameClientConnection.h">
-      <Filter>Netplay</Filter>
-    </ClInclude>
-    <ClCompile Include="Netplay\GameConnection.cpp">
-      <Filter>Netplay</Filter>
-    </ClCompile>
-    <ClInclude Include="Netplay\GameConnection.h">
-      <Filter>Netplay</Filter>
-    </ClInclude>
-    <ClInclude Include="Netplay\GameInformationMessage.h">
-      <Filter>Netplay</Filter>
-    </ClInclude>
-    <ClCompile Include="Netplay\GameServer.cpp">
-      <Filter>Netplay</Filter>
-    </ClCompile>
-    <ClInclude Include="Netplay\GameServer.h">
-      <Filter>Netplay</Filter>
-    </ClInclude>
-    <ClCompile Include="Netplay\GameServerConnection.cpp">
-      <Filter>Netplay</Filter>
-    </ClCompile>
-    <ClInclude Include="Netplay\GameServerConnection.h">
-      <Filter>Netplay</Filter>
-    </ClInclude>
-    <ClInclude Include="Netplay\HandShakeMessage.h">
-      <Filter>Netplay</Filter>
-    </ClInclude>
-    <ClInclude Include="Netplay\InputDataMessage.h">
-      <Filter>Netplay</Filter>
-    </ClInclude>
-    <ClInclude Include="Netplay\MessageType.h">
-      <Filter>Netplay</Filter>
-    </ClInclude>
-    <ClInclude Include="Netplay\MovieDataMessage.h">
-      <Filter>Netplay</Filter>
-    </ClInclude>
-    <ClInclude Include="Netplay\NetMessage.h">
-      <Filter>Netplay</Filter>
-    </ClInclude>
-    <ClInclude Include="Netplay\PlayerListMessage.h">
-      <Filter>Netplay</Filter>
-    </ClInclude>
-    <ClInclude Include="Netplay\SaveStateMessage.h">
-      <Filter>Netplay</Filter>
-    </ClInclude>
-    <ClInclude Include="Netplay\SelectControllerMessage.h">
-      <Filter>Netplay</Filter>
-    </ClInclude>
-    <ClInclude Include="Netplay\ServerInformationMessage.h">
-      <Filter>Netplay</Filter>
     </ClInclude>
     <ClCompile Include="Shared\BaseControlDevice.cpp">
       <Filter>Shared</Filter>
@@ -490,6 +388,9 @@
     <ClInclude Include="Shared\RenderedFrame.h">
       <Filter>Shared</Filter>
     </ClInclude>
+    <ClInclude Include="Shared\RomInfo.h">
+      <Filter>Shared</Filter>
+    </ClInclude>
     <ClCompile Include="Shared\RewindData.cpp">
       <Filter>Shared</Filter>
     </ClCompile>
@@ -500,9 +401,6 @@
       <Filter>Shared</Filter>
     </ClCompile>
     <ClInclude Include="Shared\RewindManager.h">
-      <Filter>Shared</Filter>
-    </ClInclude>
-    <ClInclude Include="Shared\RomInfo.h">
       <Filter>Shared</Filter>
     </ClInclude>
     <ClCompile Include="Shared\SaveStateManager.cpp">
@@ -620,12 +518,6 @@
       <Filter>SNES</Filter>
     </ClCompile>
     <ClInclude Include="SNES\SnesMemoryManager.h">
-      <Filter>SNES</Filter>
-    </ClInclude>
-    <ClCompile Include="SNES\SnesNtscFilter.cpp">
-      <Filter>SNES</Filter>
-    </ClCompile>
-    <ClInclude Include="SNES\SnesNtscFilter.h">
       <Filter>SNES</Filter>
     </ClInclude>
     <ClCompile Include="SNES\SnesPpu.cpp">
@@ -796,54 +688,6 @@
     <ClInclude Include="NES\Debugger\NesTraceLogger.h">
       <Filter>NES\Debugger</Filter>
     </ClInclude>
-    <ClCompile Include="NES\HdPacks\HdAudioDevice.cpp">
-      <Filter>NES\HdPacks</Filter>
-    </ClCompile>
-    <ClInclude Include="NES\HdPacks\HdAudioDevice.h">
-      <Filter>NES\HdPacks</Filter>
-    </ClInclude>
-    <ClInclude Include="NES\HdPacks\HdData.h">
-      <Filter>NES\HdPacks</Filter>
-    </ClInclude>
-    <ClCompile Include="NES\HdPacks\HdNesPack.cpp">
-      <Filter>NES\HdPacks</Filter>
-    </ClCompile>
-    <ClInclude Include="NES\HdPacks\HdNesPack.h">
-      <Filter>NES\HdPacks</Filter>
-    </ClInclude>
-    <ClCompile Include="NES\HdPacks\HdNesPpu.cpp">
-      <Filter>NES\HdPacks</Filter>
-    </ClCompile>
-    <ClInclude Include="NES\HdPacks\HdNesPpu.h">
-      <Filter>NES\HdPacks</Filter>
-    </ClInclude>
-    <ClInclude Include="NES\HdPacks\HdPackConditions.h">
-      <Filter>NES\HdPacks</Filter>
-    </ClInclude>
-    <ClCompile Include="NES\HdPacks\HdPackLoader.cpp">
-      <Filter>NES\HdPacks</Filter>
-    </ClCompile>
-    <ClInclude Include="NES\HdPacks\HdPackLoader.h">
-      <Filter>NES\HdPacks</Filter>
-    </ClInclude>
-    <ClCompile Include="NES\HdPacks\HdVideoFilter.cpp">
-      <Filter>NES\HdPacks</Filter>
-    </ClCompile>
-    <ClInclude Include="NES\HdPacks\HdVideoFilter.h">
-      <Filter>NES\HdPacks</Filter>
-    </ClInclude>
-    <ClCompile Include="NES\HdPacks\OggMixer.cpp">
-      <Filter>NES\HdPacks</Filter>
-    </ClCompile>
-    <ClInclude Include="NES\HdPacks\OggMixer.h">
-      <Filter>NES\HdPacks</Filter>
-    </ClInclude>
-    <ClCompile Include="NES\HdPacks\OggReader.cpp">
-      <Filter>NES\HdPacks</Filter>
-    </ClCompile>
-    <ClInclude Include="NES\HdPacks\OggReader.h">
-      <Filter>NES\HdPacks</Filter>
-    </ClInclude>
     <ClInclude Include="NES\Input\ArkanoidController.h">
       <Filter>NES\Input</Filter>
     </ClInclude>
@@ -988,12 +832,6 @@
     <ClInclude Include="Shared\Audio\SoundResampler.h">
       <Filter>Shared\Audio</Filter>
     </ClInclude>
-    <ClCompile Include="Shared\Audio\WaveRecorder.cpp">
-      <Filter>Shared\Audio</Filter>
-    </ClCompile>
-    <ClInclude Include="Shared\Audio\WaveRecorder.h">
-      <Filter>Shared\Audio</Filter>
-    </ClInclude>
     <ClInclude Include="Shared\Interfaces\IAudioDevice.h">
       <Filter>Shared\Interfaces</Filter>
     </ClInclude>
@@ -1085,12 +923,6 @@
       <Filter>Shared\Video</Filter>
     </ClCompile>
     <ClInclude Include="Shared\Video\DrawStringCommand.h">
-      <Filter>Shared\Video</Filter>
-    </ClInclude>
-    <ClCompile Include="Shared\Video\ScaleFilter.cpp">
-      <Filter>Shared\Video</Filter>
-    </ClCompile>
-    <ClInclude Include="Shared\Video\ScaleFilter.h">
       <Filter>Shared\Video</Filter>
     </ClInclude>
     <ClCompile Include="Shared\Video\SystemHud.cpp">
@@ -1465,9 +1297,6 @@
     <Filter Include="NES">
       <UniqueIdentifier>3d071006-2615-4f34-930c-676c12886571</UniqueIdentifier>
     </Filter>
-    <Filter Include="Netplay">
-      <UniqueIdentifier>f019118e-e7fc-4f0f-81d4-6ca4cee63758</UniqueIdentifier>
-    </Filter>
     <Filter Include="Shared">
       <UniqueIdentifier>994ec2b2-8e0b-4442-bdfc-0ba6a6020934</UniqueIdentifier>
     </Filter>
@@ -1488,9 +1317,6 @@
     </Filter>
     <Filter Include="NES\Debugger">
       <UniqueIdentifier>7c6608f3-4214-4ceb-827f-cd7a5f30b68d</UniqueIdentifier>
-    </Filter>
-    <Filter Include="NES\HdPacks">
-      <UniqueIdentifier>9bb1d307-5b66-4d9c-b4c8-2469ef56a00e</UniqueIdentifier>
     </Filter>
     <Filter Include="NES\Input">
       <UniqueIdentifier>f54b37aa-936e-42f8-8d82-a3072faf9a90</UniqueIdentifier>
@@ -1575,9 +1401,6 @@
     <ClInclude Include="Shared\Interfaces\ITapeRecorder.h">
       <Filter>Shared\Interfaces</Filter>
     </ClInclude>
-    <ClInclude Include="NES\BisqwitNtscFilter.h">
-      <Filter>NES</Filter>
-    </ClInclude>
     <ClInclude Include="Shared\CpuType.h">
       <Filter>Shared</Filter>
     </ClInclude>
@@ -1649,9 +1472,6 @@
     </ClInclude>
     <ClInclude Include="Shared\Video\ScanlineFilter.h">
       <Filter>Shared\Video</Filter>
-    </ClInclude>
-    <ClInclude Include="PCE\PceNtscFilter.h">
-      <Filter>PCE</Filter>
     </ClInclude>
     <ClInclude Include="PCE\PceVce.h">
       <Filter>PCE</Filter>
@@ -2505,9 +2325,6 @@
     <ClInclude Include="NES\Mappers\NSF\NsfMapper.h">
       <Filter>NES\Mappers\NSF</Filter>
     </ClInclude>
-    <ClInclude Include="Netplay\NetplayTypes.h">
-      <Filter>Netplay</Filter>
-    </ClInclude>
     <ClInclude Include="Shared\IControllerHub.h">
       <Filter>Shared</Filter>
     </ClInclude>
@@ -2555,12 +2372,6 @@
     </ClInclude>
     <ClInclude Include="Shared\DebuggerRequest.h">
       <Filter>Shared</Filter>
-    </ClInclude>
-    <ClInclude Include="NES\HdPacks\HdBuilderPpu.h">
-      <Filter>NES\HdPacks</Filter>
-    </ClInclude>
-    <ClInclude Include="NES\HdPacks\HdPackBuilder.h">
-      <Filter>NES\HdPacks</Filter>
     </ClInclude>
     <ClInclude Include="Shared\SaveStateCompatInfo.h">
       <Filter>Shared</Filter>
@@ -2636,9 +2447,6 @@
     </ClInclude>
     <ClInclude Include="SMS\Input\SmsController.h">
       <Filter>SMS\Input</Filter>
-    </ClInclude>
-    <ClInclude Include="SMS\SmsNtscFilter.h">
-      <Filter>SMS</Filter>
     </ClInclude>
     <ClInclude Include="SMS\Carts\SmsCodemasterCart.h">
       <Filter>SMS\Carts</Filter>
@@ -2795,9 +2603,6 @@
     </ClInclude>
     <ClInclude Include="GBA\GbaRomPrefetch.h">
       <Filter>GBA</Filter>
-    </ClInclude>
-    <ClInclude Include="Shared\Video\GenericNtscFilter.h">
-      <Filter>Shared\Video</Filter>
     </ClInclude>
     <ClInclude Include="GBA\Debugger\GbaCodeDataLogger.h">
       <Filter>GBA\Debugger</Filter>
@@ -3026,9 +2831,6 @@
     <ClCompile Include="Shared\Video\RotateFilter.cpp">
       <Filter>Shared\Video</Filter>
     </ClCompile>
-    <ClCompile Include="NES\BisqwitNtscFilter.cpp">
-      <Filter>NES</Filter>
-    </ClCompile>
     <ClCompile Include="PCE\PceConsole.cpp">
       <Filter>PCE</Filter>
     </ClCompile>
@@ -3083,9 +2885,6 @@
     <ClCompile Include="PCE\Input\PceTurboTap.cpp">
       <Filter>PCE\Input</Filter>
     </ClCompile>
-    <ClCompile Include="PCE\PceNtscFilter.cpp">
-      <Filter>PCE</Filter>
-    </ClCompile>
     <ClCompile Include="PCE\PceVce.cpp">
       <Filter>PCE</Filter>
     </ClCompile>
@@ -3131,9 +2930,6 @@
     <ClCompile Include="Shared\DebuggerRequest.cpp">
       <Filter>Shared</Filter>
     </ClCompile>
-    <ClCompile Include="NES\HdPacks\HdPackBuilder.cpp">
-      <Filter>NES\HdPacks</Filter>
-    </ClCompile>
     <ClCompile Include="Shared\Video\SoftwareRenderer.cpp">
       <Filter>Shared\Video</Filter>
     </ClCompile>
@@ -3174,9 +2970,6 @@
       <Filter>SMS\Carts</Filter>
     </ClCompile>
     <ClCompile Include="SMS\SmsVdp.cpp">
-      <Filter>SMS</Filter>
-    </ClCompile>
-    <ClCompile Include="SMS\SmsNtscFilter.cpp">
       <Filter>SMS</Filter>
     </ClCompile>
     <ClCompile Include="SMS\SmsPsg.cpp">

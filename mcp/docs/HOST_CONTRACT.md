@@ -149,7 +149,10 @@ Workflows:
 Debugger tools: `mesen_step`, `mesen_eval`, `mesen_callstack`, `mesen_cpu_state`,
 `mesen_ppu_state`, `mesen_trace`, `mesen_freeze`, `mesen_access_counts`,
 `mesen_cdl`, `mesen_events`, `mesen_ppu_view`, `mesen_assemble`, `mesen_cheats`,
-`mesen_profiler`.
+`mesen_profiler`. `mesen_step` also accepts `back_instruction`, `back_scanline`,
+and `back_frame`. `mesen_rewind` commits the live emulator backward by frame
+count and reports `no_history` when the rewind buffer cannot cover the request.
+`mesen_get_info` includes `rewind` and capabilities `step_back` and `rewind`.
 
 | Tool | Actions / notes |
 | --- | --- |
@@ -171,7 +174,7 @@ v1 methods remain: `ping`, `get_info`, `load_rom`, `close_rom`, `pause`,
 `list_breakpoints`, `get_breakpoint_hits`, `layers_get`, `layers_set`,
 `get_speed`, `set_speed`, `movie_*`, `shutdown`.
 
-v2 additions: `state`, `step`, `eval`, `callstack`, `get_cpu_state`,
+v2 additions: `state`, `step`, `rewind`, `eval`, `callstack`, `get_cpu_state`,
 `set_cpu_state`, `get_ppu_state`, `set_ppu_state`, `trace`, `freeze`,
 `access_counts`, `cdl`, `labels`, `events`, `ppu_view`, `assemble`, `cheats`,
 `profiler`.

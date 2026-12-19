@@ -43,9 +43,6 @@
     <ClCompile Include="TestApiWrapper.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="NetplayApiWrapper.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="HistoryApiWrapper.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

@@ -29,6 +29,9 @@ namespace Mesen.AutomationHost
 				"unknown_method" => "See AutomationHost/PROTOCOL.md for supported methods.",
 				"invalid_state" => "Load a savestate created from the currently loaded ROM.",
 				"timeout" => "Retry with a larger timeout_ms or pause first.",
+				"no_history" => "Advance frames first so rewind history exists, or request fewer frames.",
+				"not_paused" => "Pause the emulator before rewind.",
+				"movie_active" => "Stop movie playback or recording before rewind.",
 				_ => "See AutomationHost/PROTOCOL.md."
 			};
 		}
@@ -78,7 +81,8 @@ namespace Mesen.AutomationHost
 				["domains"] = domains,
 				["default_domain"] = MemoryDomains.DefaultDomain(console),
 				["buttons"] = ButtonsFor(console),
-				["capabilities"] = Capabilities(console, status.DebuggerActive != 0),
+				["capabilities"] = Capabilities(console, status.DebuggerActive != 0, status.Running != 0),
+				["rewind"] = RewindInfo(status.Running != 0),
 				["status"] = BuildStatus()
 			};
 			return info;
@@ -735,7 +739,9 @@ namespace Mesen.AutomationHost
 		public Dictionary<string, object?> Step(string type, uint count, uint timeoutMs)
 		{
 			RequireRom();
-			uint code = type.ToLowerInvariant() switch {
+			string normalized = string.IsNullOrWhiteSpace(type) ? "instruction" : type.ToLowerInvariant();
+			uint code = normalized switch {
+				"instruction" or "into" or "step" => 0u,
 				"over" or "step_over" => 1u,
 				"out" or "step_out" => 2u,
 				"cpu_cycle" or "cycle" => 3u,
@@ -743,15 +749,50 @@ namespace Mesen.AutomationHost
 				"frame" => 5u,
 				"nmi" => 6u,
 				"irq" => 7u,
-				_ => 0u
+				"back_instruction" or "step_back" => 8u,
+				"back_scanline" => 9u,
+				"back_frame" => 10u,
+				_ => uint.MaxValue
 			};
-			if(!NativeApi.AutomationStep(code, count == 0 ? 1 : count, timeoutMs == 0 ? 5000 : timeoutMs)) {
-				throw new HostException("timeout", "step did not complete before timeout");
+			if(code == uint.MaxValue) {
+				throw new HostException("invalid_params", "Unknown step type: " + type);
+			}
+			bool back = code >= 8;
+			uint timeout = timeoutMs == 0 ? (back ? 15000u : 5000u) : timeoutMs;
+			if(!NativeApi.AutomationStep(code, count == 0 ? 1 : count, timeout, out uint error)) {
+				throw StepError(error, back);
 			}
 			return WithStatus(new Dictionary<string, object?> {
-				["type"] = string.IsNullOrWhiteSpace(type) ? "instruction" : type,
+				["type"] = normalized,
 				["count"] = count == 0 ? 1 : count
 			}, "step");
+		}
+
+		public Dictionary<string, object?> Rewind(uint frames, uint timeoutMs)
+		{
+			RequireRom();
+			if(!NativeApi.IsPaused()) {
+				throw new HostException("not_paused", "rewind requires the emulator to be paused");
+			}
+			if(NativeApi.MoviePlaying() || NativeApi.MovieRecording()) {
+				throw new HostException("movie_active", "rewind is unavailable while a movie is playing or recording");
+			}
+			if(frames == 0) {
+				frames = 1;
+			}
+			if(frames > 3600) {
+				throw new HostException("invalid_params", "frames must be between 1 and 3600");
+			}
+
+			if(!NativeApi.AutomationRewind(frames, timeoutMs == 0 ? 20000 : timeoutMs, out uint error)) {
+				throw RewindError(error);
+			}
+
+			NativeApi.AutomationGetRewindInfo(out AutomationRewindInfo info);
+			return WithStatus(new Dictionary<string, object?> {
+				["frames_rewound"] = frames,
+				["history_frames"] = info.HistoryFrames
+			}, "rewind");
 		}
 
 		public Dictionary<string, object?> Eval(string expression)
@@ -1101,11 +1142,54 @@ namespace Mesen.AutomationHost
 			};
 		}
 
-		private static Dictionary<string, object?> Capabilities(string console, bool debugger)
+		private static Dictionary<string, object?> RewindInfo(bool running)
+		{
+			if(!running) {
+				return new Dictionary<string, object?> {
+					["enabled"] = false,
+					["buffer_mb"] = 0u,
+					["history_frames"] = 0u,
+					["history_blocks"] = 0u,
+					["memory_bytes"] = 0u
+				};
+			}
+			NativeApi.AutomationGetRewindInfo(out AutomationRewindInfo info);
+			return new Dictionary<string, object?> {
+				["enabled"] = info.Enabled != 0,
+				["buffer_mb"] = info.BufferMb,
+				["history_frames"] = info.HistoryFrames,
+				["history_blocks"] = info.HistoryBlocks,
+				["memory_bytes"] = info.MemoryBytes
+			};
+		}
+
+		private static HostException StepError(uint error, bool back)
+		{
+			return error switch {
+				2 => new HostException("no_history", "step back needs recorded rewind history"),
+				1 => new HostException("timeout", back ? "step back did not complete before timeout" : "step did not complete before timeout"),
+				_ => new HostException("timeout", "step did not complete before timeout")
+			};
+		}
+
+		private static HostException RewindError(uint error)
+		{
+			return error switch {
+				2 => new HostException("no_history", "rewind needs more recorded history than is available"),
+				3 => new HostException("not_paused", "rewind requires the emulator to be paused"),
+				4 => new HostException("movie_active", "rewind is unavailable while a movie is playing or recording"),
+				1 => new HostException("timeout", "rewind did not complete before timeout"),
+				_ => new HostException("timeout", "rewind did not complete")
+			};
+		}
+
+		private static Dictionary<string, object?> Capabilities(string console, bool debugger, bool running)
 		{
 			bool snes = console == "snes";
 			return new Dictionary<string, object?> {
 				["step"] = debugger,
+				["step_back"] = debugger && running,
+				["rewind"] = running,
 				["eval"] = debugger,
 				["callstack"] = debugger,
 				["trace"] = debugger,

@@ -4,9 +4,17 @@
 #include "Core/Shared/EmuSettings.h"
 #include "Core/Shared/SettingTypes.h"
 #include "Utilities/StringUtilities.h"
-#include "Utilities/Video/LibrashaderUtilities.h"
-
 extern unique_ptr<Emulator> _emu;
+
+struct ShaderParamDefinition
+{
+	char Name[200];
+	char Description[200];
+	double Min;
+	double Max;
+	double Initial;
+	double Step;
+};
 
 extern "C"
 {
@@ -124,17 +132,13 @@ extern "C"
 
 	DllExport bool __stdcall CheckShaderSupport()
 	{
-		return LibrashaderUtilities::CheckShaderSupport();
+		return false;
 	}
 
 	DllExport uint32_t __stdcall GetShaderParams(const char* shaderFile, ShaderParamDefinition* params)
 	{
-		if(params) {
-			vector<ShaderParamDefinition> paramList = LibrashaderUtilities::GetShaderParams(shaderFile);
-			std::copy(paramList.begin(), paramList.end(), params);
-			return (uint32_t)paramList.size();
-		} else {
-			return LibrashaderUtilities::GetShaderParamCount(shaderFile);
-		}
+		(void)shaderFile;
+		(void)params;
+		return 0;
 	}
 }

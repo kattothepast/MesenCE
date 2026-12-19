@@ -37,6 +37,7 @@ export const HOST_METHODS = [
   "movie_save",
   "movie_record",
   "step",
+  "rewind",
   "eval",
   "callstack",
   "get_cpu_state",

@@ -17,6 +17,7 @@
 #include "WS/APU/WsApu.h"
 #include "Shared/CpuType.h"
 #include "Shared/Emulator.h"
+#include "Shared/EmuSettings.h"
 #include "Shared/SettingTypes.h"
 #include "Shared/FirmwareHelper.h"
 #include "Shared/BatteryManager.h"
@@ -435,19 +436,8 @@ double WsConsole::GetFps()
 
 BaseVideoFilter* WsConsole::GetVideoFilter(bool getDefaultFilter)
 {
-	if(getDefaultFilter) {
-		return new WsDefaultVideoFilter(_emu, this, false);
-	}
-
-	VideoFilterType filterType = _emu->GetSettings()->GetVideoConfig().VideoFilter;
-
-	switch(filterType) {
-		case VideoFilterType::NtscBisqwit:
-		case VideoFilterType::NtscBlargg:
-			return new WsDefaultVideoFilter(_emu, this, true);
-
-		default: return new WsDefaultVideoFilter(_emu, this, false);
-	}
+	(void)getDefaultFilter;
+	return new WsDefaultVideoFilter(_emu, this, false);
 }
 
 PpuFrameInfo WsConsole::GetPpuFrame()

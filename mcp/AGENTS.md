@@ -15,6 +15,7 @@ This sidecar is game-agnostic. Drive MesenCE through `AutomationHost`; keep layo
 - `mesen_layout` actions: `list|observe|write`. Layout fields use Mesen domain names.
 - `mesen_inspect`: read-only snapshot of requested slices plus `status`.
 - `mesen_run`: advance with optional input, `max_frames`, `wait_for`, or a breakpoint stop, then the inspect bundle.
+- `mesen_step` can step backward with `back_instruction`, `back_scanline`, or `back_frame`. `mesen_rewind` commits the live emulator back by frames. Both need recorded history; check `mesen_get_info.rewind`.
 
 ## HTTP
 

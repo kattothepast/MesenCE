@@ -31,7 +31,7 @@ private:
 		uint8_t Priority;
 	};
 
-	PixelData _rowData[2][224];
+	PixelData _rowData[2][224] = {};
 
 	uint16_t _screenHeight = 0;
 	uint16_t _screenWidth = 0;

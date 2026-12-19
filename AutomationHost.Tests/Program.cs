@@ -36,6 +36,11 @@ namespace Mesen.AutomationHost.Tests
 				Run("snes_frame_end_breakpoint_continue", () => SnesFrameEndBreakpointContinue(hostPath, Path.Combine(work, "home-frame-end"), romA));
 				Run("snes_step_with_log_only_breakpoint", () => SnesStepWithLogOnlyBreakpoint(hostPath, Path.Combine(work, "home-step-log-only"), romA));
 				Run("snes_step_after_frame_advance", () => SnesStepAfterFrameAdvance(hostPath, Path.Combine(work, "home-step-after-advance"), romA));
+				Run("snes_rewind_status", () => SnesRewindStatus(hostPath, Path.Combine(work, "home-rewind-status"), romA));
+				Run("snes_step_back", () => SnesStepBack(hostPath, Path.Combine(work, "home-step-back"), romA));
+				Run("snes_rewind_commit", () => SnesRewindCommit(hostPath, Path.Combine(work, "home-rewind-commit"), romA));
+				Run("snes_rewind_rejects_missing_history", () => SnesRewindRejectsMissingHistory(hostPath, Path.Combine(work, "home-rewind-missing"), romA));
+				Run("snes_rewind_history_clears_on_reset_and_load", () => SnesRewindHistoryClearsOnResetAndLoad(hostPath, Path.Combine(work, "home-rewind-clear"), romA));
 				Run("snes_missing_features", () => SnesMissingFeatures(hostPath, Path.Combine(work, "home-missing"), romA));
 				string? alttpEnv = Environment.GetEnvironmentVariable("MESEN_TEST_ROM");
 				string alttp = !string.IsNullOrWhiteSpace(alttpEnv)
@@ -473,6 +478,149 @@ namespace Mesen.AutomationHost.Tests
 			Assert(events.GetProperty("count").GetUInt32() > 0, "ALTTP event snapshot should return events");
 			JsonElement sprites = client.Call("ppu_view", new Dictionary<string, object?> { ["kind"] = "sprites", ["limit"] = 8 });
 			Assert(sprites.TryGetProperty("total", out _), "ALTTP sprites summary should include total");
+			client.ShutdownAndWait(TimeSpan.FromSeconds(8));
+		}
+
+		private static void SnesRewindStatus(string hostPath, string home, string rom)
+		{
+			using HostClient client = HostClient.Start(hostPath, home);
+			JsonElement loaded = client.Call("load_rom", new Dictionary<string, object?> { ["path"] = rom });
+			Assert(loaded.GetProperty("capabilities").GetProperty("step_back").GetBoolean(), "loaded SNES should advertise step_back");
+			Assert(loaded.GetProperty("capabilities").GetProperty("rewind").GetBoolean(), "loaded SNES should advertise rewind");
+			Assert(loaded.GetProperty("rewind").GetProperty("enabled").GetBoolean(), "rewind should be enabled after load_rom");
+			Assert(loaded.GetProperty("rewind").GetProperty("buffer_mb").GetUInt32() == 64, "rewind buffer should be pinned to 64 MB");
+
+			client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 8, ["timeout_ms"] = 5000 });
+			JsonElement info = client.Call("get_info");
+			Assert(info.GetProperty("rewind").GetProperty("history_frames").GetUInt32() >= 8, "rewind history should cover the advanced frames");
+			Assert(info.GetProperty("paused").GetBoolean(), "status check must leave the emulator paused");
+
+			client.ShutdownAndWait(TimeSpan.FromSeconds(8));
+		}
+
+		private static void SnesStepBack(string hostPath, string home, string rom)
+		{
+			using HostClient client = HostClient.Start(hostPath, home);
+			SettleSnes(client, rom);
+
+			JsonElement first = client.Call("step", new Dictionary<string, object?> { ["type"] = "instruction", ["count"] = 1, ["timeout_ms"] = 3000 });
+			Assert(first.GetProperty("status").GetProperty("paused").GetBoolean(), "setup instruction step must pause");
+			JsonElement afterFirst = client.Call("get_registers");
+			uint pcAfterFirst = afterFirst.GetProperty("registers").GetProperty("PC").GetUInt32();
+			ulong clockAfterFirst = client.Call("get_info").GetProperty("master_clock").GetUInt64();
+
+			client.Call("step", new Dictionary<string, object?> { ["type"] = "instruction", ["count"] = 1, ["timeout_ms"] = 3000 });
+			ulong clockAfterSecond = client.Call("get_info").GetProperty("master_clock").GetUInt64();
+			Assert(clockAfterSecond > clockAfterFirst, "second instruction step must advance the master clock");
+			JsonElement backed = client.Call("step", new Dictionary<string, object?> {
+				["type"] = "back_instruction",
+				["count"] = 1,
+				["timeout_ms"] = 15000
+			});
+			Assert(backed.GetProperty("status").GetProperty("paused").GetBoolean(), "back_instruction must leave the emulator paused");
+			Assert(string.Equals(backed.GetProperty("status").GetProperty("stop").GetProperty("reason").GetString(), "step", StringComparison.Ordinal), "back_instruction stop reason should be step");
+			JsonElement afterBack = client.Call("get_registers");
+			Assert(afterBack.GetProperty("registers").GetProperty("PC").GetUInt32() == pcAfterFirst, "back_instruction should restore the previous instruction PC");
+			Assert(client.Call("get_info").GetProperty("master_clock").GetUInt64() == clockAfterFirst, "back_instruction should restore the previous master clock");
+
+			client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 2, ["timeout_ms"] = 5000 });
+			JsonElement afterAdvance = client.Call("get_info");
+			JsonElement backFrame = client.Call("step", new Dictionary<string, object?> {
+				["type"] = "back_frame",
+				["count"] = 1,
+				["timeout_ms"] = 15000
+			});
+			Assert(backFrame.GetProperty("status").GetProperty("paused").GetBoolean(), "back_frame must leave the emulator paused");
+			JsonElement afterBackFrame = client.Call("get_info");
+			Assert(afterBackFrame.GetProperty("frame_count").GetUInt32() < afterAdvance.GetProperty("frame_count").GetUInt32(), "back_frame should move the frame counter backward");
+			Assert(afterBackFrame.GetProperty("master_clock").GetUInt64() < afterAdvance.GetProperty("master_clock").GetUInt64(), "back_frame should reduce the master clock");
+
+			client.ShutdownAndWait(TimeSpan.FromSeconds(8));
+		}
+
+		private static void SnesRewindCommit(string hostPath, string home, string rom)
+		{
+			using HostClient client = HostClient.Start(hostPath, home);
+			SettleSnes(client, rom);
+
+			JsonElement checkpoint = client.Call("get_info");
+			uint checkpointFrame = checkpoint.GetProperty("frame_count").GetUInt32();
+			ulong checkpointClock = checkpoint.GetProperty("master_clock").GetUInt64();
+			JsonElement checkpointHash = client.Call("frame_hash");
+
+			client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 6, ["timeout_ms"] = 5000 });
+			JsonElement later = client.Call("get_info");
+			Assert(later.GetProperty("frame_count").GetUInt32() == checkpointFrame + 6, "setup must advance 6 frames past the checkpoint");
+
+			JsonElement rewound = client.Call("rewind", new Dictionary<string, object?> { ["frames"] = 6, ["timeout_ms"] = 20000 });
+			Assert(rewound.GetProperty("frames_rewound").GetUInt32() == 6, "rewind should report the requested frame count");
+			Assert(rewound.GetProperty("status").GetProperty("paused").GetBoolean(), "rewind must leave the emulator paused");
+			Assert(string.Equals(rewound.GetProperty("status").GetProperty("stop").GetProperty("reason").GetString(), "rewind", StringComparison.Ordinal), "rewind stop reason should be rewind");
+
+			JsonElement restored = client.Call("get_info");
+			Assert(restored.GetProperty("frame_count").GetUInt32() == checkpointFrame, "rewind should restore the checkpoint frame, got " + restored.GetProperty("frame_count").GetUInt32());
+			Assert(restored.GetProperty("master_clock").GetUInt64() == checkpointClock, "rewind should restore the checkpoint master clock");
+			JsonElement restoredHash = client.Call("frame_hash");
+			Assert(string.Equals(restoredHash.GetProperty("hash").GetString(), checkpointHash.GetProperty("hash").GetString(), StringComparison.OrdinalIgnoreCase), "rewind should restore the checkpoint frame hash");
+
+			client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 2, ["timeout_ms"] = 5000 });
+			JsonElement continued = client.Call("get_info");
+			Assert(continued.GetProperty("frame_count").GetUInt32() == checkpointFrame + 2, "frame_advance after rewind must continue from the restored frame");
+
+			client.ShutdownAndWait(TimeSpan.FromSeconds(8));
+		}
+
+		private static void SnesRewindRejectsMissingHistory(string hostPath, string home, string rom)
+		{
+			using HostClient client = HostClient.Start(hostPath, home);
+			client.Call("load_rom", new Dictionary<string, object?> { ["path"] = rom });
+			client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 2, ["timeout_ms"] = 5000 });
+			JsonElement before = client.Call("get_info");
+			uint frameBefore = before.GetProperty("frame_count").GetUInt32();
+			ulong clockBefore = before.GetProperty("master_clock").GetUInt64();
+
+			HostError missing = client.CallError("rewind", new Dictionary<string, object?> { ["frames"] = 50, ["timeout_ms"] = 5000 });
+			Assert(missing.Code == "no_history", "rewind past recorded history must fail closed with no_history, got " + missing.Code);
+
+			JsonElement after = client.Call("get_info");
+			Assert(after.GetProperty("frame_count").GetUInt32() == frameBefore, "failed rewind must not change the frame counter");
+			Assert(after.GetProperty("master_clock").GetUInt64() == clockBefore, "failed rewind must not change the master clock");
+			Assert(after.GetProperty("paused").GetBoolean(), "failed rewind must leave the emulator paused");
+
+			client.Call("unpause");
+			HostError running = client.CallError("rewind", new Dictionary<string, object?> { ["frames"] = 1, ["timeout_ms"] = 5000 });
+			Assert(running.Code == "not_paused", "rewind while running must fail with not_paused, got " + running.Code);
+			client.Call("pause");
+
+			client.ShutdownAndWait(TimeSpan.FromSeconds(8));
+		}
+
+		private static void SnesRewindHistoryClearsOnResetAndLoad(string hostPath, string home, string rom)
+		{
+			using HostClient client = HostClient.Start(hostPath, home);
+			SettleSnes(client, rom);
+			client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 8, ["timeout_ms"] = 5000 });
+			JsonElement saved = client.Call("mem_state", new Dictionary<string, object?> { ["op"] = "save" });
+			client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 4, ["timeout_ms"] = 5000 });
+
+			client.Call("mem_state", new Dictionary<string, object?> {
+				["op"] = "load",
+				["data"] = saved.GetProperty("data").GetString()
+			});
+			JsonElement afterLoad = client.Call("get_info");
+			HostError loadRewind = client.CallError("rewind", new Dictionary<string, object?> { ["frames"] = 1, ["timeout_ms"] = 5000 });
+			Assert(loadRewind.Code == "no_history", "rewind after load_state must fail closed until new frames are recorded, got " + loadRewind.Code);
+			JsonElement stillLoaded = client.Call("get_info");
+			Assert(stillLoaded.GetProperty("frame_count").GetUInt32() == afterLoad.GetProperty("frame_count").GetUInt32(), "failed rewind after load_state must not change the frame");
+
+			client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 6, ["timeout_ms"] = 5000 });
+			client.Call("reset");
+			JsonElement afterReset = client.Call("get_info");
+			HostError resetRewind = client.CallError("rewind", new Dictionary<string, object?> { ["frames"] = 1, ["timeout_ms"] = 5000 });
+			Assert(resetRewind.Code == "no_history", "rewind after reset must fail closed until new frames are recorded, got " + resetRewind.Code);
+			JsonElement stillReset = client.Call("get_info");
+			Assert(stillReset.GetProperty("frame_count").GetUInt32() == afterReset.GetProperty("frame_count").GetUInt32(), "failed rewind after reset must not change the frame");
+
 			client.ShutdownAndWait(TimeSpan.FromSeconds(8));
 		}
 

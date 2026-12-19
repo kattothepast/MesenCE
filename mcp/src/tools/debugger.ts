@@ -11,13 +11,13 @@ import {
 export const DEBUGGER_TOOLS: Tool[] = [
   {
     name: "mesen_step",
-    description: "Step the main CPU. type instruction|over|out|cpu_cycle|scanline|frame|nmi|irq. Returns status.",
+    description: "Step the main CPU. type instruction|over|out|cpu_cycle|scanline|frame|nmi|irq|back_instruction|back_scanline|back_frame. Returns status.",
     inputSchema: {
       type: "object",
       properties: {
-        type: { type: "string", enum: ["instruction", "over", "out", "cpu_cycle", "scanline", "frame", "nmi", "irq"], default: "instruction" },
+        type: { type: "string", enum: ["instruction", "over", "out", "cpu_cycle", "scanline", "frame", "nmi", "irq", "back_instruction", "back_scanline", "back_frame"], default: "instruction" },
         count: { type: "integer", minimum: 1, default: 1 },
-        timeout_ms: { type: "integer", minimum: 1, default: 5000 },
+        timeout_ms: { type: "integer", minimum: 1, default: 5000, description: "Host timeout. back_* steps default to 15000 when omitted." },
       },
       additionalProperties: false,
     },
@@ -210,10 +210,12 @@ export async function handleDebuggerTool(
 ): Promise<ToolResult | null> {
   switch (name) {
     case "step": {
+      const stepType = typeof p.type === "string" ? p.type : "instruction";
+      const back = stepType.startsWith("back_");
       const r = await hostCall<Record<string, unknown>>(ctx, "step", "step", {
-        type: p.type ?? "instruction",
+        type: stepType,
         count: p.count ?? 1,
-        timeout_ms: p.timeout_ms ?? 5000,
+        timeout_ms: p.timeout_ms ?? (back ? 15000 : 5000),
       });
       return okStructured(`step ${String(p.type ?? "instruction")}`, { ...r, status: r.status ?? await currentStatus(ctx) });
     }

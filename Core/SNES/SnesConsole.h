@@ -23,7 +23,6 @@ class VideoDecoder;
 class NotificationManager;
 class EmuSettings;
 class SaveStateManager;
-class RewindManager;
 class BatteryManager;
 class CheatManager;
 class MovieManager;

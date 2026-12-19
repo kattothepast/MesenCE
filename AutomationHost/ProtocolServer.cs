@@ -163,8 +163,13 @@ namespace Mesen.AutomationHost
 					return _session.MovieSave(GetOptionalString(p, "filename") ?? GetOptionalString(p, "path"));
 				case "movie_record":
 					return _session.MovieRecord(RequireString(p, "path"));
-				case "step":
-					return _session.Step(GetOptionalString(p, "type") ?? "instruction", GetUInt(p, "count", 1), GetUInt(p, "timeout_ms", 5000));
+				case "step": {
+					string stepType = GetOptionalString(p, "type") ?? "instruction";
+					bool back = stepType.StartsWith("back_", StringComparison.OrdinalIgnoreCase) || string.Equals(stepType, "step_back", StringComparison.OrdinalIgnoreCase);
+					return _session.Step(stepType, GetUInt(p, "count", 1), GetUInt(p, "timeout_ms", back ? 15000u : 5000u));
+				}
+				case "rewind":
+					return _session.Rewind(GetUInt(p, "frames", 1), GetUInt(p, "timeout_ms", 20000));
 				case "eval":
 					return _session.Eval(RequireString(p, "expression"));
 				case "callstack":
