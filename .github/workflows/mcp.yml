@@ -298,6 +298,11 @@ jobs:
       contents: write
 
     steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
       - name: Download Windows zip
         uses: actions/download-artifact@v7
         with:
@@ -311,9 +316,11 @@ jobs:
       - name: Create GitHub Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           gh release create "${GITHUB_REF_NAME}" \
             mesen-mcp-windows.zip \
             mesen-mcp-linux.zip \
+            --repo "${GH_REPO}" \
             --title "${GITHUB_REF_NAME}" \
             --generate-notes
