@@ -18,7 +18,12 @@ export interface HostTransport {
 
 export interface HostClientOptions {
   timeoutMs?: number;
+  hostFrameTimeoutMs?: number;
+  hostFrameTimeoutSlackMs?: number;
 }
+
+export const HOST_FRAME_TIMEOUT_MS = 30000;
+export const FRAME_ADVANCE_TIMEOUT_SLACK_MS = 5000;
 
 interface Pending {
   id: number;
@@ -31,6 +36,32 @@ interface Pending {
 export function computePlayInputTimeout(frameCount: number, baseTimeoutMs = 10000): number {
   const safeFrames = Number.isFinite(frameCount) && frameCount > 0 ? frameCount : 0;
   return Math.max(baseTimeoutMs, 1000 + safeFrames * 50);
+}
+
+export function computeFrameAdvanceClientTimeout(
+  frameCount: number,
+  hostTimeoutMs = HOST_FRAME_TIMEOUT_MS,
+  slackMs = FRAME_ADVANCE_TIMEOUT_SLACK_MS,
+): number {
+  const safeFrames = Number.isFinite(frameCount) && frameCount > 0 ? Math.floor(frameCount) : 1;
+  const perFrame = Number.isFinite(hostTimeoutMs) && hostTimeoutMs > 0 ? hostTimeoutMs : HOST_FRAME_TIMEOUT_MS;
+  const slack = Number.isFinite(slackMs) && slackMs >= 0 ? slackMs : FRAME_ADVANCE_TIMEOUT_SLACK_MS;
+  return perFrame * safeFrames + slack;
+}
+
+function transportTimeoutError(method: string, timeoutMs: number): Error {
+  return new Error(
+    `AutomationHost call "${method}" timed out (${timeoutMs}ms). ` +
+      `The host may still be executing this request; do not retry the mutation. ` +
+      `Restart the host with mesen_launch action "restart" or reconnect.`,
+  );
+}
+
+function uncertainConnectionError(method: string): Error {
+  return new Error(
+    `AutomationHost connection is uncertain after a timed-out request (cannot call "${method}"). ` +
+      `Do not retry the mutation. Restart the host with mesen_launch action "restart" or reconnect.`,
+  );
 }
 
 export class MemoryTransport implements HostTransport {
@@ -145,12 +176,18 @@ export class HostClient {
   private chain: Promise<void> = Promise.resolve();
   private systemId: string | null = null;
   private ready = false;
+  private uncertain = false;
+  private lastTimedOutMethod: string | null = null;
   private readonly timeoutMs: number;
+  private readonly hostFrameTimeoutMs: number;
+  private readonly hostFrameTimeoutSlackMs: number;
   private memSlots = new Map<string, string>();
   private memSeq = 1;
 
   constructor(opts: HostClientOptions = {}) {
     this.timeoutMs = opts.timeoutMs ?? 10000;
+    this.hostFrameTimeoutMs = opts.hostFrameTimeoutMs ?? HOST_FRAME_TIMEOUT_MS;
+    this.hostFrameTimeoutSlackMs = opts.hostFrameTimeoutSlackMs ?? FRAME_ADVANCE_TIMEOUT_SLACK_MS;
   }
 
   isConnected(): boolean {
@@ -173,6 +210,8 @@ export class HostClient {
     this.detach("replaced");
     this.transport = transport;
     this.ready = false;
+    this.uncertain = false;
+    this.lastTimedOutMethod = null;
     transport.onLine((line) => this.onLine(line));
     transport.onClose((err) => {
       this.failAll(err ?? new Error("AutomationHost disconnected"));
@@ -246,14 +285,19 @@ export class HostClient {
   }
 
   getTimeoutForCall(method: string, params: Record<string, unknown> = {}): number {
-    if (method === "frame_advance" && typeof params.count === "number") {
-      return computePlayInputTimeout(params.count, this.timeoutMs);
+    if (method === "frame_advance") {
+      const count = typeof params.count === "number" ? params.count : 1;
+      const hostTimeout =
+        typeof params.timeout_ms === "number" && params.timeout_ms > 0
+          ? params.timeout_ms
+          : this.hostFrameTimeoutMs;
+      return computeFrameAdvanceClientTimeout(count, hostTimeout, this.hostFrameTimeoutSlackMs);
     }
     if (method === "play_input_sequence" && Array.isArray(params.frames)) {
-      return computePlayInputTimeout(params.frames.length, this.timeoutMs);
+      return computeFrameAdvanceClientTimeout(params.frames.length, this.hostFrameTimeoutMs, this.hostFrameTimeoutSlackMs);
     }
     if (method === "wait_for" && typeof params.max_frames === "number") {
-      return computePlayInputTimeout(params.max_frames, this.timeoutMs);
+      return computeFrameAdvanceClientTimeout(params.max_frames, this.hostFrameTimeoutMs, this.hostFrameTimeoutSlackMs);
     }
     return this.timeoutMs;
   }
@@ -319,6 +363,9 @@ export class HostClient {
   }
 
   private callNow<T>(method: string, params: Record<string, unknown>): Promise<T> {
+    if (this.uncertain) {
+      return Promise.reject(uncertainConnectionError(this.lastTimedOutMethod ?? method));
+    }
     if (!this.transport || !this.transport.connected) {
       return Promise.reject(
         new Error(
@@ -332,12 +379,9 @@ export class HostClient {
       const id = this.nextId++;
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(
-          new Error(
-            `AutomationHost call "${method}" timed out (${timeoutMs}ms). ` +
-              `Is the host process still running and reading stdin?`,
-          ),
-        );
+        this.uncertain = true;
+        this.lastTimedOutMethod = method;
+        reject(transportTimeoutError(method, timeoutMs));
       }, timeoutMs);
       this.pending.set(id, {
         id,

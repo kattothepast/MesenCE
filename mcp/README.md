@@ -61,9 +61,15 @@ The process is started with `--home <temp-dir>` so Save RAM stays isolated. `reu
 
 `visible: true` returns an error: AutomationHost is headless.
 
+Host logs and native emulator messages go to stderr. The MCP launcher already
+forwards AutomationHost stderr to the sidecar stderr. If a parent process starts
+`mcp-mesen` or AutomationHost with piped stderr, drain that pipe or redirect it
+to a file. An unread stderr PIPE can fill and stall the host, which then looks
+like a hung `frame_advance` or MCP call.
+
 ## Tools
 
-Names are `mesen_*` only. Memory domains are Mesen names such as `snesWorkRam`. Input uses 0-based `port` and lowercase button names from `mesen_get_info.buttons`.
+Names are `mesen_*` only. Memory domains are Mesen names such as `snesWorkRam`. Input uses 0-based `port` and lowercase button names from `mesen_get_info.buttons`. `mesen_run`, `mesen_wait_for`, and `mesen_play_input_sequence` release held input when the call ends. `mesen_press_buttons` remains a one-frame poke. Host `set_input` stays sticky.
 
 Every tool returns `structuredContent` JSON plus one short text summary. An image block is included only when a screenshot was requested.
 

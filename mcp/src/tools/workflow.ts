@@ -1,6 +1,13 @@
 import type { Tool } from "@modelcontextprotocol/server";
-import { decodeWidth, matchWaitOp, widthBytes } from "../memory-ops.js";
-import { buildWaitForParams, WAIT_OPS } from "../wait-for.js";
+import { decodeWidth, widthBytes } from "../memory-ops.js";
+import {
+  actualFramesAdvanced,
+  debuggerBroke,
+  hostStopBreakpointId,
+  waitUntilMemory,
+  withReleasedPorts,
+} from "../run-scope.js";
+import { buildWaitForParams, parseHoldButtons, WAIT_OPS } from "../wait-for.js";
 import { captureScreenshot } from "./core.js";
 import { observeLayout } from "./layouts.js";
 import {
@@ -84,7 +91,7 @@ export const WORKFLOW_TOOLS: Tool[] = [
   },
   {
     name: "mesen_run",
-    description: "Run with optional input, max_frames, wait_for, or breakpoint stop. Returns inspect slices plus status and stop reason.",
+    description: "Run with optional input, max_frames, wait_for, or breakpoint stop. hold_buttons and frame input apply only during this call and are released afterward without an extra frame. Returns inspect slices plus status and stop reason.",
     inputSchema: {
       type: "object",
       properties: {
@@ -118,6 +125,14 @@ export const WORKFLOW_TOOLS: Tool[] = [
             op: { type: "string", enum: [...WAIT_OPS] },
             value: { type: "integer" },
             max_frames: { type: "integer", minimum: 1, maximum: 36000 },
+            hold_buttons: {
+              oneOf: [
+                { type: "array", items: { type: "string" } },
+                { type: "object", additionalProperties: { type: "boolean" } },
+              ],
+            },
+            port: { type: "integer", minimum: 0 },
+            poll_interval: { type: "integer", minimum: 1, maximum: 60 },
           },
         },
         breakpoint: {
@@ -249,36 +264,21 @@ async function collectInspect(
   };
 }
 
-async function waitUntil(
+async function resolveRunBreakpointId(
   ctx: ToolContext,
-  raw: Record<string, unknown>,
-): Promise<{ matched: boolean; frames: number; value: number; address: number; domain: string }> {
-  const params = await buildWaitForParams(raw, {
-    layoutsDir: ctx.layoutsDir,
-    validButtons: VALID_BUTTONS,
-    getSystemId: async () => ctx.bh.getSystemId(),
+  ownedId: string | null,
+  hostStatus: Record<string, unknown> | undefined,
+): Promise<string | null> {
+  const hits = await hostCall<{ hits?: Array<{ id?: string }> }>(ctx, "run", "get_breakpoint_hits", {
+    limit: 20,
+    clear: false,
   });
-  const domain = resolvedDomain(ctx, params.domain);
-  const nbytes = widthBytes(params.width);
-  const readValue = async () => decodeWidth(await readDomainBytes(ctx, domain, params.address, nbytes), params.width);
-  let current = await readValue();
-  let previous: number | undefined;
-  let frames = 0;
-  if (params.op !== "changed" && matchWaitOp(current, previous, params.op, params.value, params.mask)) {
-    return { matched: true, frames: 0, value: current, address: params.address, domain };
-  }
-  previous = current;
-  while (frames < params.max_frames) {
-    const step = Math.min(params.poll_interval, params.max_frames - frames);
-    await hostCall(ctx, "run", "frame_advance", { count: step });
-    frames += step;
-    current = await readValue();
-    if (matchWaitOp(current, previous, params.op, params.value, params.mask)) {
-      return { matched: true, frames, value: current, address: params.address, domain };
-    }
-    previous = current;
-  }
-  return { matched: false, frames, value: current, address: params.address, domain };
+  const hitIds = (hits.hits ?? []).map((h) => h.id).filter((id): id is string => typeof id === "string");
+  const statusId = hostStopBreakpointId(hostStatus);
+  if (ownedId && (hitIds.includes(ownedId) || statusId === ownedId)) return ownedId;
+  if (statusId && statusId !== ownedId) return statusId;
+  const unrelated = hitIds.find((id) => id !== ownedId);
+  return unrelated ?? statusId;
 }
 
 export async function handleWorkflowTool(
@@ -293,75 +293,150 @@ export async function handleWorkflowTool(
 
   if (name !== "run") return null;
 
-  const port = typeof p.port === "number" ? p.port : 0;
-  let stopReason = "max_frames";
-  let framesAdvanced = 0;
-  let waitResult: Record<string, unknown> | undefined;
-  let bpId: string | null = null;
+  const usingFrames = Array.isArray(p.frames) && p.frames.length > 0;
+  const usingWait = !usingFrames && p.wait_for && typeof p.wait_for === "object";
+  const waitRaw = usingWait ? (p.wait_for as Record<string, unknown>) : null;
+  const topPort = typeof p.port === "number" ? p.port : 0;
+  const waitHoldRaw = waitRaw ? (waitRaw.hold_buttons ?? p.hold_buttons) : undefined;
+  const waitPort = waitRaw
+    ? (typeof waitRaw.port === "number" ? waitRaw.port : topPort)
+    : topPort;
+  const waitParams = waitRaw
+    ? await buildWaitForParams(
+        {
+          ...waitRaw,
+          max_frames: waitRaw.max_frames ?? p.max_frames ?? 600,
+          ...(waitHoldRaw !== undefined ? { hold_buttons: waitHoldRaw } : {}),
+          port: waitPort,
+        },
+        {
+          layoutsDir: ctx.layoutsDir,
+          validButtons: VALID_BUTTONS,
+          getSystemId: async () => ctx.bh.getSystemId(),
+        },
+      )
+    : null;
 
-  if (p.hold_buttons !== undefined) {
-    await hostCall(ctx, "run", "set_input", { port, buttons: normalizeButtons(p.hold_buttons) });
-  }
+  const topHold =
+    !usingWait && p.hold_buttons !== undefined
+      ? parseHoldButtons(p.hold_buttons, VALID_BUTTONS)
+      : waitParams?.hold_buttons;
 
-  if (p.breakpoint && typeof p.breakpoint === "object") {
-    const bp = p.breakpoint as { type?: string; address?: number; pause_mode?: string };
-    const added = await hostCall<{ id?: string }>(ctx, "run", "add_breakpoint", {
-      type: bp.type ?? "exec",
-      address: bp.address ?? 0,
-      pause_on_hit: true,
-      pause_mode: bp.pause_mode ?? "frame_end",
-      once: true,
+  const touched = new Set<number>();
+  let ownedBpId: string | null = null;
+  let primary: unknown;
+  let result: ToolResult | undefined;
+
+  try {
+    result = await withReleasedPorts(ctx, "run", touched, async () => {
+      let stopReason = "max_frames";
+      let framesAdvanced = 0;
+      let waitResult: Record<string, unknown> | undefined;
+      let debuggerBreak = false;
+
+      if (usingFrames) {
+        if (topHold) {
+          touched.add(topPort);
+          await hostCall(ctx, "run", "set_input", { port: topPort, buttons: topHold });
+        }
+      } else if (waitParams?.hold_buttons) {
+        const port = waitParams.port ?? waitPort;
+        touched.add(port);
+        await hostCall(ctx, "run", "set_input", { port, buttons: waitParams.hold_buttons });
+      } else if (topHold) {
+        touched.add(topPort);
+        await hostCall(ctx, "run", "set_input", { port: topPort, buttons: topHold });
+      }
+
+      if (p.breakpoint && typeof p.breakpoint === "object") {
+        const bp = p.breakpoint as { type?: string; address?: number; pause_mode?: string };
+        const added = await hostCall<{ id?: string }>(ctx, "run", "add_breakpoint", {
+          type: bp.type ?? "exec",
+          address: bp.address ?? 0,
+          pause_on_hit: true,
+          pause_mode: bp.pause_mode ?? "frame_end",
+          once: true,
+        });
+        ownedBpId = typeof added.id === "string" ? added.id : null;
+      }
+
+      if (usingFrames) {
+        for (const fr of p.frames as Array<{ buttons?: Record<string, boolean>; port?: number }>) {
+          const port = fr.port ?? topPort;
+          touched.add(port);
+          await hostCall(ctx, "run", "set_input", {
+            port,
+            buttons: normalizeButtons(fr.buttons ?? {}),
+          });
+          const adv = await hostCall<Record<string, unknown>>(ctx, "run", "frame_advance", { count: 1 });
+          framesAdvanced += actualFramesAdvanced(adv);
+          if (debuggerBroke(adv)) {
+            debuggerBreak = true;
+            stopReason = "breakpoint";
+            break;
+          }
+        }
+        if (stopReason !== "breakpoint") stopReason = "sequence";
+      } else if (waitParams) {
+        const wait = await waitUntilMemory(ctx, "run", waitParams);
+        framesAdvanced = wait.frames;
+        waitResult = { ...wait };
+        if (wait.debugger_break) {
+          debuggerBreak = true;
+          stopReason = "breakpoint";
+        } else {
+          stopReason = wait.matched ? "wait" : "timeout";
+        }
+      } else {
+        const maxFrames = typeof p.max_frames === "number" ? p.max_frames : 1;
+        const adv = await hostCall<Record<string, unknown>>(ctx, "run", "frame_advance", { count: maxFrames });
+        framesAdvanced = actualFramesAdvanced(adv);
+        if (debuggerBroke(adv)) {
+          debuggerBreak = true;
+          stopReason = "breakpoint";
+        }
+      }
+
+      if (!debuggerBreak && ownedBpId) {
+        const hits = await hostCall<{ hits?: Array<{ id?: string }> }>(ctx, "run", "get_breakpoint_hits", {
+          limit: 20,
+          clear: false,
+        });
+        if ((hits.hits ?? []).some((h) => h.id === ownedBpId)) {
+          debuggerBreak = true;
+          stopReason = "breakpoint";
+        }
+      }
+
+      await hostCall(ctx, "run", "pause");
+      const inspect = await collectInspect(ctx, p);
+      const status = inspect.payload.status as Record<string, unknown>;
+      let reportedBp: string | null = null;
+      if (stopReason === "breakpoint") {
+        reportedBp = await resolveRunBreakpointId(ctx, ownedBpId, status);
+      }
+      if (status && typeof status === "object") {
+        status.stop = { reason: stopReason, breakpoint_id: reportedBp };
+      }
+      return okStructured(`run stopped: ${stopReason}`, {
+        ...inspect.payload,
+        frames_advanced: framesAdvanced,
+        stop_reason: stopReason,
+        wait: waitResult,
+        status,
+      }, inspect.image);
     });
-    bpId = typeof added.id === "string" ? added.id : null;
-  }
-
-  if (Array.isArray(p.frames) && p.frames.length > 0) {
-    for (const fr of p.frames as Array<{ buttons?: Record<string, boolean>; port?: number }>) {
-      await hostCall(ctx, "run", "set_input", {
-        port: fr.port ?? port,
-        buttons: normalizeButtons(fr.buttons ?? {}),
-      });
-      const adv = await hostCall<Record<string, unknown>>(ctx, "run", "frame_advance", { count: 1 });
-      framesAdvanced += typeof adv.frames_advanced === "number" ? adv.frames_advanced : 1;
-      if (adv.debugger_break === true) {
-        stopReason = "breakpoint";
-        break;
+  } catch (err) {
+    primary = err;
+  } finally {
+    if (ownedBpId) {
+      try {
+        await hostCall(ctx, "run", "remove_breakpoint", { id: ownedBpId });
+      } catch (cleanupErr) {
+        if (primary === undefined) primary = cleanupErr;
       }
     }
-    if (stopReason !== "breakpoint") stopReason = "sequence";
-  } else if (p.wait_for && typeof p.wait_for === "object") {
-    const wait = await waitUntil(ctx, {
-      ...(p.wait_for as Record<string, unknown>),
-      max_frames: (p.wait_for as Record<string, unknown>).max_frames ?? p.max_frames ?? 600,
-      hold_buttons: (p.wait_for as Record<string, unknown>).hold_buttons ?? p.hold_buttons,
-      port: (p.wait_for as Record<string, unknown>).port ?? p.port,
-    });
-    framesAdvanced = wait.frames;
-    waitResult = wait;
-    stopReason = wait.matched ? "wait" : "timeout";
-  } else {
-    const maxFrames = typeof p.max_frames === "number" ? p.max_frames : 1;
-    const adv = await hostCall<Record<string, unknown>>(ctx, "run", "frame_advance", { count: maxFrames });
-    framesAdvanced = typeof adv.frames_advanced === "number" ? adv.frames_advanced : maxFrames;
-    if (adv.debugger_break === true) stopReason = "breakpoint";
   }
-
-  if (bpId && stopReason !== "breakpoint") {
-    const hits = await hostCall<{ hits?: Array<{ id?: string }> }>(ctx, "run", "get_breakpoint_hits", { limit: 20, clear: false });
-    if ((hits.hits ?? []).some((h) => h.id === bpId)) stopReason = "breakpoint";
-  }
-
-  await hostCall(ctx, "run", "pause");
-  const inspect = await collectInspect(ctx, p);
-  const status = inspect.payload.status as Record<string, unknown>;
-  if (status && typeof status === "object") {
-    status.stop = { reason: stopReason, breakpoint_id: bpId };
-  }
-  return okStructured(`run stopped: ${stopReason}`, {
-    ...inspect.payload,
-    frames_advanced: framesAdvanced,
-    stop_reason: stopReason,
-    wait: waitResult,
-    status,
-  }, inspect.image);
+  if (primary !== undefined) throw primary;
+  return result!;
 }

@@ -1,13 +1,12 @@
 import fs from "node:fs";
 import type { Tool } from "@modelcontextprotocol/server";
+import { waitUntilMemory, withReleasedPorts } from "../run-scope.js";
 import { buildWaitForParams, WAIT_OPS, WAIT_WIDTHS } from "../wait-for.js";
 import { screenshotPngBase64, extractStatus } from "../host-protocol.js";
-import { decodeWidth, matchWaitOp, widthBytes } from "../memory-ops.js";
 import {
   DOMAIN_PARAM_DESC,
   inlinePngFromBase64,
   okStructured,
-  readDomainBytes,
   resolvedDomain,
   tempScreenshotPath,
   VALID_BUTTONS,
@@ -97,7 +96,7 @@ export const CORE_TOOLS: Tool[] = [
   },
   {
     name: "mesen_wait_for",
-    description: "Advance frames until a memory condition matches. Returns matched, frames, value, status.",
+    description: "Advance frames until a memory condition matches. hold_buttons apply only during this call and are released afterward without an extra frame. Returns matched, frames, value, status.",
     inputSchema: {
       type: "object",
       required: ["op", "max_frames"],
@@ -240,43 +239,49 @@ export async function handleCoreTool(
           return typeof info.console === "string" ? info.console : null;
         },
       });
-      const domain = resolvedDomain(ctx, params.domain);
-      const width = params.width;
-      const nbytes = widthBytes(width);
       const port = params.port ?? 0;
-      if (params.hold_buttons) {
-        await hostCall(ctx, "wait_for", "set_input", { port, buttons: params.hold_buttons });
-      }
-      let previous: number | undefined;
-      let frames = 0;
-      const readValue = async () => {
-        const bytes = await readDomainBytes(ctx, domain, params.address, nbytes);
-        return decodeWidth(bytes, width);
-      };
-      let current = await readValue();
-      if (params.op !== "changed" && matchWaitOp(current, previous, params.op, params.value, params.mask)) {
+      const touched = new Set<number>();
+      return await withReleasedPorts(ctx, "wait_for", touched, async () => {
+        if (params.hold_buttons) {
+          touched.add(port);
+          await hostCall(ctx, "wait_for", "set_input", { port, buttons: params.hold_buttons });
+        }
+        const wait = await waitUntilMemory(ctx, "wait_for", params);
         const status = await currentStatus(ctx);
-        return okStructured("wait matched immediately", {
-          matched: true, frames: 0, value: current, address: params.address, domain, status,
-        });
-      }
-      previous = current;
-      while (frames < params.max_frames) {
-        const step = Math.min(params.poll_interval, params.max_frames - frames);
-        await hostCall(ctx, "wait_for", "frame_advance", { count: step });
-        frames += step;
-        current = await readValue();
-        if (matchWaitOp(current, previous, params.op, params.value, params.mask)) {
-          const status = await currentStatus(ctx);
-          return okStructured(`wait matched after ${frames} frame(s)`, {
-            matched: true, frames, value: current, address: params.address, domain, status,
+        if (wait.debugger_break) {
+          return okStructured(`wait stopped on breakpoint after ${wait.frames} frame(s)`, {
+            matched: wait.matched,
+            frames: wait.frames,
+            value: wait.value,
+            address: wait.address,
+            domain: wait.domain,
+            debugger_break: true,
+            timeout: false,
+            status,
           });
         }
-        previous = current;
-      }
-      const status = await currentStatus(ctx);
-      return okStructured(`wait timed out after ${frames} frame(s)`, {
-        matched: false, frames, value: current, address: params.address, domain, timeout: true, status,
+        if (wait.matched) {
+          return okStructured(
+            wait.frames === 0 ? "wait matched immediately" : `wait matched after ${wait.frames} frame(s)`,
+            {
+              matched: true,
+              frames: wait.frames,
+              value: wait.value,
+              address: wait.address,
+              domain: wait.domain,
+              status,
+            },
+          );
+        }
+        return okStructured(`wait timed out after ${wait.frames} frame(s)`, {
+          matched: false,
+          frames: wait.frames,
+          value: wait.value,
+          address: wait.address,
+          domain: wait.domain,
+          timeout: true,
+          status,
+        });
       });
     }
 

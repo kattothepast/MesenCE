@@ -352,6 +352,9 @@ void SnesDebugger::Step(int32_t stepCount, StepType type)
 		case StepType::SpecificScanline: step.BreakScanline = stepCount; break;
 	}
 	_step.reset(new StepRequest(step));
+	if(type == StepType::RunToNmi || type == StepType::RunToIrq) {
+		_step->HasRequest = true;
+	}
 }
 
 StepBackConfig SnesDebugger::GetStepBackConfig()

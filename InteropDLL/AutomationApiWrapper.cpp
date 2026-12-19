@@ -9,6 +9,7 @@
 #include "Core/Shared/DebuggerRequest.h"
 #include "Core/Shared/RomInfo.h"
 #include "Core/Debugger/Debugger.h"
+#include "Core/Debugger/IDebugger.h"
 #include "Core/Debugger/DebugTypes.h"
 #include "Core/Debugger/Disassembler.h"
 #include "Core/Debugger/Breakpoint.h"
@@ -896,8 +897,16 @@ static void ResumeDebugger()
 {
 	Debugger* dbg = GetAutomationDebugger();
 	if(dbg) {
-		dbg->Run();
+		dbg->ResumeFromBreak();
 	}
+}
+
+static bool FrameBoundaryArmed()
+{
+	Debugger* dbg = GetAutomationDebugger();
+	IDebugger* cpu = dbg ? dbg->GetMainDebugger() : nullptr;
+	StepRequest* step = cpu ? cpu->GetStepRequest() : nullptr;
+	return step && step->HasScanlineBreakRequest();
 }
 
 static bool FilterMatches(const AutomationBreakpointPolicy& policy, int32_t value)
@@ -1075,7 +1084,9 @@ void AutomationCaptureState::HandleCodeBreak(void* parameter)
 	_frameEndBreak = true;
 	lock.unlock();
 	ResumeDebugger();
-	_emu->PauseOnNextFrame();
+	if(!FrameBoundaryArmed()) {
+		_emu->PauseOnNextFrame();
+	}
 }
 
 void AutomationCaptureState::ClearOneShotInputs()
@@ -1318,7 +1329,13 @@ extern "C"
 		uint32_t startFrame = _emu->GetFrameCount();
 
 		for(uint32_t i = 0; i < count; i++) {
-			uint32_t before = _emu->GetFrameCount();
+			if(_automationState->HasExactBreak() || _automationState->HasFrameEndBreak()) {
+				result.DebuggerBreak = 1;
+				break;
+			}
+
+			//Drop the previous frame-boundary CodeBreak so a later log-only pause cannot
+			//reuse that flag and look like the next frame has already completed.
 			_automationState->ClearBreak();
 			_emu->PauseOnNextFrame();
 
@@ -1326,13 +1343,21 @@ extern "C"
 				if(!_emu->IsRunning()) {
 					return true;
 				}
-				if(_emu->GetFrameCount() > before && _emu->IsPaused()) {
+				if(!_emu->IsPaused()) {
+					return false;
+				}
+				//Prefer an exact stop even if the SNES frame counter already incremented at vblank.
+				if(_automationState->HasExactBreak()) {
 					return true;
 				}
-				//An exact debugger breakpoint can stop execution before the next frame completes.
-				return _automationState->HasExactBreak() && _emu->IsPaused() && _emu->GetFrameCount() == before;
+				//A log-only or filter-miss hit can pause after the frame counter increments and
+				//before scanline 240. That transient pause is not frame completion. The frame
+				//step reports its own CodeBreak when the armed boundary is reached.
+				return _automationState->HasBreak();
 			},
 				timeoutMs);
+
+			result.FramesAdvanced = _emu->GetFrameCount() >= startFrame ? _emu->GetFrameCount() - startFrame : 0;
 
 			if(!ok) {
 				result.TimedOut = 1;
@@ -1340,19 +1365,12 @@ extern "C"
 				break;
 			}
 
-			if(_automationState->HasExactBreak() && _emu->GetFrameCount() == before) {
+			if(_automationState->HasExactBreak()) {
 				result.DebuggerBreak = 1;
 				AutomationPause();
 				break;
 			}
 
-			if(_emu->GetFrameCount() == before) {
-				result.DebuggerBreak = 1;
-				AutomationPause();
-				break;
-			}
-
-			result.FramesAdvanced = _emu->GetFrameCount() - startFrame;
 			if(_automationState->HasFrameEndBreak()) {
 				result.DebuggerBreak = 1;
 				AutomationPause();
@@ -1851,9 +1869,15 @@ extern "C"
 		}
 		_automationState->ClearBreak();
 		dbg->Step(cpu, (int32_t)count, stepType, BreakSource::Unspecified);
-		bool ok = WaitUntil([]() {
+		bool ok = WaitUntil([&]() {
 			Debugger* d = GetAutomationDebugger();
-			return !_emu->IsRunning() || _emu->IsPaused() || (d && d->IsExecutionStopped());
+			if(!_emu->IsRunning()) {
+				return true;
+			}
+			//A leftover pause from the previous break is still paused, but ClearBreak()
+			//dropped that notification. The step is done only after a new CodeBreak.
+			//WAI/STP halt steps can complete without advancing the master clock.
+			return d && d->IsPaused() && _automationState->HasBreak();
 		},
 			timeoutMs);
 		AutomationPause();

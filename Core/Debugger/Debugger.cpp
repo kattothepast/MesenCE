@@ -704,6 +704,16 @@ void Debugger::Run()
 	_waitForBreakResume = false;
 }
 
+void Debugger::ResumeFromBreak()
+{
+	for(int i = 0; i <= (int)DebugUtilities::GetLastCpuType(); i++) {
+		if(_debuggers[i].Debugger) {
+			_debuggers[i].Debugger->IgnoreBreakpoints = false;
+		}
+	}
+	_waitForBreakResume = false;
+}
+
 void Debugger::ClearPendingBreakExceptions()
 {
 	for(int i = 0; i <= (int)DebugUtilities::GetLastCpuType(); i++) {

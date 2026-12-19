@@ -118,7 +118,39 @@ export function registerTools(server: Server, bh: EmulatorClient, opts: ToolOpti
   });
 }
 
+const hostLocks = new WeakMap<object, Promise<void>>();
+
+async function withHostLock<T>(host: object, fn: () => Promise<T>): Promise<T> {
+  const previous = hostLocks.get(host) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  hostLocks.set(
+    host,
+    previous.then(
+      () => gate,
+      () => gate,
+    ),
+  );
+  await previous.catch(() => undefined);
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
+
 export async function handleToolCall(
+  name: string,
+  p: Record<string, unknown>,
+  bh: EmulatorClient,
+  opts: ToolOptions = {},
+): Promise<ToolResult> {
+  return withHostLock(bh, () => handleToolCallUnlocked(name, p, bh, opts));
+}
+
+async function handleToolCallUnlocked(
   name: string,
   p: Record<string, unknown>,
   bh: EmulatorClient,

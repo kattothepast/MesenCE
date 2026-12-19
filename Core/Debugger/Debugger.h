@@ -132,6 +132,7 @@ public:
 	int64_t EvaluateExpression(string expression, CpuType cpuType, EvalResultType& resultType, bool useCache);
 
 	void Run();
+	void ResumeFromBreak();
 	void PauseOnNextFrame();
 	void Step(CpuType cpuType, int32_t stepCount, StepType type, BreakSource source = BreakSource::Unspecified);
 	bool IsPaused();
