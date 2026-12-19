@@ -1334,8 +1334,9 @@ extern "C"
 				break;
 			}
 
-			uint32_t before = _emu->GetFrameCount();
-			uint64_t startClock = _emu->GetMasterClock();
+			//Drop the previous frame-boundary CodeBreak so a later log-only pause cannot
+			//reuse that flag and look like the next frame has already completed.
+			_automationState->ClearBreak();
 			_emu->PauseOnNextFrame();
 
 			bool ok = WaitUntil([&]() {
@@ -1349,11 +1350,10 @@ extern "C"
 				if(_automationState->HasExactBreak()) {
 					return true;
 				}
-				if(_emu->GetFrameCount() > before) {
-					return true;
-				}
-				//A mid-frame start can reach the frame boundary without a new counter increment.
-				return _emu->GetMasterClock() > startClock;
+				//A log-only or filter-miss hit can pause after the frame counter increments and
+				//before scanline 240. That transient pause is not frame completion. The frame
+				//step reports its own CodeBreak when the armed boundary is reached.
+				return _automationState->HasBreak();
 			},
 				timeoutMs);
 

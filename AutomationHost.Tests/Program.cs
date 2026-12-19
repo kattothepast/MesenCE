@@ -319,6 +319,8 @@ namespace Mesen.AutomationHost.Tests
 			Assert(advanced.GetProperty("frames_advanced").GetUInt32() == 4, "log-only NMI breakpoint must still advance 4 frames, got " + advanced.GetProperty("frames_advanced").GetUInt32());
 			Assert(advanced.GetProperty("paused").GetBoolean(), "log-only frame_advance must leave the emulator paused");
 			Assert(!advanced.GetProperty("debugger_break").GetBoolean(), "log-only hits must not report a debugger break");
+			JsonElement ppu = client.Call("get_ppu_state");
+			Assert(ppu.GetProperty("scanline").GetUInt32() == 240, "log-only frame_advance must stop at scanline 240, got " + ppu.GetProperty("scanline").GetUInt32());
 
 			JsonElement hits = client.Call("get_breakpoint_hits", new Dictionary<string, object?> { ["clear"] = true });
 			Assert(hits.GetProperty("hits").GetArrayLength() > 0, "log-only NMI breakpoint should record hits");

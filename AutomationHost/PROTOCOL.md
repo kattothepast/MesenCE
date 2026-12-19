@@ -111,7 +111,7 @@ Stop and count rules:
 
 - `frames_advanced` is the observed frame-counter delta for this call, including a frame whose counter already incremented before a mid-frame stop.
 - If `frame_advance` starts mid-frame after a step or exact stop, completing the already-started frame still counts as reaching the frame boundary even when the counter does not increment again.
-- Log-only breakpoints (`pause_on_hit: false`) and filter misses record or ignore the hit, then continue the in-flight frame step. They do not set `debugger_break` and must still complete the requested `count`.
+- Log-only breakpoints (`pause_on_hit: false`) and filter misses record or ignore the hit, then continue the in-flight frame step. They do not set `debugger_break` and must still complete the requested `count`. A pause during that resume is not treated as frame completion.
 - An exact breakpoint (`pause_mode: "exact"`) stops immediately, even if the SNES frame counter already incremented at vblank. `debugger_break` is true and `frames_advanced` may be less than `count`. A mid-frame exact pause is not treated as normal frame completion.
 - A frame-end breakpoint (`pause_mode: "frame_end"`) records the hit and stops after that frame completes. Multiple hits in the same frame coalesce into one stop. If the frame-end boundary is already armed, resume keeps that step and does not wait an extra frame. A later `frame_advance` continues from that pause.
 - `frame_advance` does not clear an unreported exact or frame-end stop at the start of the next internal frame iteration.
