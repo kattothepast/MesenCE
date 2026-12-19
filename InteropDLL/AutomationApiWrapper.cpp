@@ -66,6 +66,8 @@
 	#include <Windows.h>
 	#include <io.h>
 	#include <fcntl.h>
+#else
+	#include <unistd.h>
 #endif
 
 extern unique_ptr<Emulator> _emu;
@@ -243,6 +245,9 @@ static bool _eventSnapshotReady = false;
 
 class AutomationCaptureState : public INotificationListener
 {
+public:
+	virtual ~AutomationCaptureState() = default;
+
 private:
 	std::mutex _mutex;
 	std::condition_variable _cv;
@@ -907,11 +912,21 @@ static bool FilterMatches(const AutomationBreakpointPolicy& policy, int32_t valu
 		right &= (int32_t)policy.FilterMask;
 	}
 	string op = policy.FilterOp[0] ? policy.FilterOp : "eq";
-	if(op == "ne") return left != right;
-	if(op == "lt") return left < right;
-	if(op == "le") return left <= right;
-	if(op == "gt") return left > right;
-	if(op == "ge") return left >= right;
+	if(op == "ne") {
+		return left != right;
+	}
+	if(op == "lt") {
+		return left < right;
+	}
+	if(op == "le") {
+		return left <= right;
+	}
+	if(op == "gt") {
+		return left > right;
+	}
+	if(op == "ge") {
+		return left >= right;
+	}
 	return left == right;
 }
 
@@ -1316,7 +1331,8 @@ extern "C"
 				}
 				//An exact debugger breakpoint can stop execution before the next frame completes.
 				return _automationState->HasExactBreak() && _emu->IsPaused() && _emu->GetFrameCount() == before;
-			}, timeoutMs);
+			},
+				timeoutMs);
 
 			if(!ok) {
 				result.TimedOut = 1;
@@ -1541,24 +1557,34 @@ extern "C"
 		for(char& c : key) {
 			c = (char)toupper((unsigned char)c);
 		}
-		if(key == "A") cpu.A = (uint16_t)value;
-		else if(key == "X") cpu.X = (uint16_t)value;
-		else if(key == "Y") cpu.Y = (uint16_t)value;
-		else if(key == "SP" || key == "S") cpu.SP = (uint16_t)value;
-		else if(key == "D") cpu.D = (uint16_t)value;
-		else if(key == "PC") {
+		if(key == "A") {
+			cpu.A = (uint16_t)value;
+		} else if(key == "X") {
+			cpu.X = (uint16_t)value;
+		} else if(key == "Y") {
+			cpu.Y = (uint16_t)value;
+		} else if(key == "SP" || key == "S") {
+			cpu.SP = (uint16_t)value;
+		} else if(key == "D") {
+			cpu.D = (uint16_t)value;
+		} else if(key == "PC") {
 			if(value > 0xFFFF) {
 				cpu.K = (uint8_t)((value >> 16) & 0xFF);
 				cpu.PC = (uint16_t)(value & 0xFFFF);
 			} else {
 				cpu.PC = (uint16_t)value;
 			}
+		} else if(key == "K" || key == "PB") {
+			cpu.K = (uint8_t)value;
+		} else if(key == "DBR" || key == "DB") {
+			cpu.DBR = (uint8_t)value;
+		} else if(key == "PS" || key == "P") {
+			cpu.PS = (uint8_t)value;
+		} else if(key == "E" || key == "EMULATIONMODE") {
+			cpu.EmulationMode = value != 0;
+		} else {
+			return false;
 		}
-		else if(key == "K" || key == "PB") cpu.K = (uint8_t)value;
-		else if(key == "DBR" || key == "DB") cpu.DBR = (uint8_t)value;
-		else if(key == "PS" || key == "P") cpu.PS = (uint8_t)value;
-		else if(key == "E" || key == "EMULATIONMODE") cpu.EmulationMode = value != 0;
-		else return false;
 		dbg->SetCpuState(cpu, CpuType::Snes);
 		return true;
 	}
@@ -1612,7 +1638,7 @@ extern "C"
 			removed = (uint32_t)_bpPolicies.size();
 			_bpPolicies.clear();
 		} else if(publicId) {
-			for(auto it = _bpPolicies.begin(); it != _bpPolicies.end(); ) {
+			for(auto it = _bpPolicies.begin(); it != _bpPolicies.end();) {
 				if(strcmp(it->PublicId, publicId) == 0) {
 					it = _bpPolicies.erase(it);
 					removed++;
@@ -1673,7 +1699,9 @@ extern "C"
 		auto lock = std::unique_lock<std::mutex>(_debugMutex);
 		uint32_t n = 0;
 		for(AutomationBreakpointPolicy& policy : _bpPolicies) {
-			if(policy.Enabled) n++;
+			if(policy.Enabled) {
+				n++;
+			}
 		}
 		return n;
 	}
@@ -1733,8 +1761,12 @@ extern "C"
 			return false;
 		}
 		if(hasPercent) {
-			if(percent < 1) percent = 1;
-			if(percent > 5000) percent = 5000;
+			if(percent < 1) {
+				percent = 1;
+			}
+			if(percent > 5000) {
+				percent = 5000;
+			}
 			_speedPercent = percent;
 			EmulationConfig cfg = _emu->GetSettings()->GetEmulationConfig();
 			cfg.EmulationSpeed = percent;
@@ -1822,7 +1854,8 @@ extern "C"
 		bool ok = WaitUntil([]() {
 			Debugger* d = GetAutomationDebugger();
 			return !_emu->IsRunning() || _emu->IsPaused() || (d && d->IsExecutionStopped());
-		}, timeoutMs);
+		},
+			timeoutMs);
 		AutomationPause();
 		return ok;
 	}
@@ -1858,10 +1891,18 @@ extern "C"
 		mgr->GetCallstack(frames.data(), size);
 		uint32_t n = size < maxCount ? size : maxCount;
 		for(uint32_t i = 0; i < n; i++) {
-			if(sources) sources[i] = frames[i].Source;
-			if(targets) targets[i] = frames[i].Target;
-			if(returns) returns[i] = frames[i].Return;
-			if(flags) flags[i] = (uint32_t)frames[i].Flags;
+			if(sources) {
+				sources[i] = frames[i].Source;
+			}
+			if(targets) {
+				targets[i] = frames[i].Target;
+			}
+			if(returns) {
+				returns[i] = frames[i].Return;
+			}
+			if(flags) {
+				flags[i] = (uint32_t)frames[i].Flags;
+			}
 		}
 		return size;
 	}
@@ -1923,9 +1964,15 @@ extern "C"
 		}
 		SnesPpuState ppu = {};
 		dbg->GetPpuState(ppu, CpuType::Snes);
-		if(hasBgMode) ppu.BgMode = (uint8_t)bgMode;
-		if(hasForcedBlank) ppu.ForcedBlank = forcedBlank != 0;
-		if(hasBrightness) ppu.ScreenBrightness = (uint8_t)brightness;
+		if(hasBgMode) {
+			ppu.BgMode = (uint8_t)bgMode;
+		}
+		if(hasForcedBlank) {
+			ppu.ForcedBlank = forcedBlank != 0;
+		}
+		if(hasBrightness) {
+			ppu.ScreenBrightness = (uint8_t)brightness;
+		}
 		dbg->SetPpuState(ppu, CpuType::Snes);
 		return true;
 	}
@@ -2017,7 +2064,9 @@ extern "C"
 			if(output) {
 				output[i] = bools[i] ? 1 : 0;
 			}
-			if(bools[i]) frozen++;
+			if(bools[i]) {
+				frozen++;
+			}
 		}
 		delete[] bools;
 		return frozen;
@@ -2037,9 +2086,15 @@ extern "C"
 		vector<AddressCounters> counts(length);
 		counter->GetAccessCounts(offset, length, (MemoryType)memoryType, counts.data());
 		for(uint32_t i = 0; i < length; i++) {
-			if(readCounts) readCounts[i] = counts[i].ReadCounter;
-			if(writeCounts) writeCounts[i] = counts[i].WriteCounter;
-			if(execCounts) execCounts[i] = counts[i].ExecCounter;
+			if(readCounts) {
+				readCounts[i] = counts[i].ReadCounter;
+			}
+			if(writeCounts) {
+				writeCounts[i] = counts[i].WriteCounter;
+			}
+			if(execCounts) {
+				execCounts[i] = counts[i].ExecCounter;
+			}
 		}
 		return true;
 	}
@@ -2363,10 +2418,18 @@ extern "C"
 		}
 
 		if(kind == 0) {
-			if(columns == 0) columns = 16;
-			if(rows == 0) rows = 16;
-			if(columns > 32) columns = 32;
-			if(rows > 32) rows = 32;
+			if(columns == 0) {
+				columns = 16;
+			}
+			if(rows == 0) {
+				rows = 16;
+			}
+			if(columns > 32) {
+				columns = 32;
+			}
+			if(rows > 32) {
+				rows = 32;
+			}
 			GetTileViewOptions options = {};
 			options.MemType = vramType;
 			options.Format = format == 0xFFFFFFFF ? DefaultTileFormat(cpu) : (TileFormat)format;
