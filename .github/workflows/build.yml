@@ -171,7 +171,8 @@ jobs:
 
 
   macos:
-    if: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository) }}
+    # Disabled for now. This fork currently builds Windows and Linux only.
+    if: false
     strategy:
       matrix:
         compiler: [clang_aot]
