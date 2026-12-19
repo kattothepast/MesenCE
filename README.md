@@ -1,33 +1,36 @@
 # Mesen Community Edition
 
-Mesen is a multi-system emulator for Windows, Linux, and macOS. It supports NES, SNES, Game Boy (GB/SGB/GBC), Game Boy Advance, PC Engine, SMS/Game Gear, and WonderSwan (WS/WSC).
+MesenCE is a headless multi-system emulator core for Windows and Linux. It supports NES, SNES, Game Boy (GB/SGB/GBC), Game Boy Advance, PC Engine, SMS/Game Gear, and WonderSwan (WS/WSC).
 
-This is a community-managed fork, created to maintain and expand this emulator into the future.
-
-## Releases
-
-The latest stable version is available from the [releases page on GitHub](https://github.com/nesdev-org/MesenCE/releases).
-
-## Development Builds
-
-[![Mesen](https://github.com/nesdev-org/MesenCE/actions/workflows/build.yml/badge.svg)](https://github.com/nesdev-org/MesenCE/actions/workflows/build.yml?query=branch%3Amaster)
-
-* [Windows](https://nightly.link/nesdev-org/MesenCE/workflows/build/master/Mesen%20%28Windows%20-%20net10.0%20-%20AoT%29.zip)
-  * Windows 7 or higher is required. Windows 7 users must use SP1 and have all updates installed.
-* [Linux x64](https://nightly.link/nesdev-org/MesenCE/workflows/build/master/Mesen%20%28Linux%20-%20ubuntu-22.04%20-%20clang_aot%29.zip)  (requires **SDL2**)  
-* [Linux ARM64](https://nightly.link/nesdev-org/MesenCE/workflows/build/master/Mesen%20%28Linux%20-%20ubuntu-22.04-arm%20-%20clang_aot%29.zip)  (requires **SDL2**)  
-* [macOS - Intel](https://nightly.link/nesdev-org/MesenCE/workflows/build/master/Mesen%20%28macOS%20-%20macos-15-intel%20-%20clang_aot%29.zip)  (requires **SDL2**)  
-* [macOS - Apple Silicon](https://nightly.link/nesdev-org/MesenCE/workflows/build/master/Mesen%20%28macOS%20-%20macos-15%20-%20clang_aot%29.zip)  (requires **SDL2**)  
-
-#### <ins>Notes</ins> ####
-
-* Other builds are also available in the [Actions](https://github.com/nesdev-org/MesenCE/actions/workflows/build.yml?query=branch%3Amaster) tab.
-* **macOS**: Builds are self-signed and will require approval via Gatekeeper before they are able to be run.  
-* **SteamOS**: See [SteamOS.md](SteamOS.md)  
+This fork keeps the emulation core, InteropDLL (`MesenCore`), the AutomationHost process, and the `mcp-mesen` sidecar. Desktop frontends are not part of this repository.
 
 ## Compiling
 
 See [COMPILING.md](COMPILING.md)
+
+## AutomationHost and MCP
+
+Headless automation lives in `AutomationHost/` and the `mcp-mesen` sidecar in `mcp/`. The host currently targets **net9.0**. HTTP for the sidecar defaults to `127.0.0.1:8767`.
+
+**Windows**
+
+1. Build InteropDLL with MSBuild, `Release` / `x64` (produces `MesenCore.dll`).
+2. `dotnet build AutomationHost/AutomationHost.csproj -c Release`
+
+**Linux**
+
+1. `make core` (produces `MesenCore.so`)
+2. `dotnet build AutomationHost/AutomationHost.csproj -c Release` (host binary is `AutomationHost`)
+
+**Sidecar**
+
+```bash
+cd mcp && npm install && npm run build && npm test
+```
+
+See [mcp/README.md](mcp/README.md) and [mcp/AGENTS.md](mcp/AGENTS.md).
+
+CI for the host and sidecar is [`.github/workflows/mcp.yml`](.github/workflows/mcp.yml). Headless ROM tests are in [`.github/workflows/tests.yml`](.github/workflows/tests.yml).
 
 ## Contributing
 

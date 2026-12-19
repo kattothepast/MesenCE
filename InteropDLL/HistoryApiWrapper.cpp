@@ -8,18 +8,7 @@
 #include "Shared/Video/SoftwareRenderer.h"
 #include "InteropNotificationListeners.h"
 
-#ifdef _WIN32
-	#include "Windows/Renderer.h"
-	#include "Windows/SoundManager.h"
-#elif __APPLE__
-	#include "Sdl/SdlSoundManager.h"
-#else
-	#include "Linux/LinuxOglRenderer.h"
-	#include "Sdl/SdlSoundManager.h"
-#endif
-
 extern unique_ptr<Emulator> _emu;
-extern bool _softwareRenderer;
 
 unique_ptr<Emulator> _historyPlayer;
 unique_ptr<IRenderingDevice> _historyRenderer;
@@ -47,6 +36,9 @@ extern "C"
 
 	DllExport void __stdcall HistoryViewerInitialize(void* windowHandle, void* viewerHandle)
 	{
+		(void)windowHandle;
+		(void)viewerHandle;
+
 		_historyPlayer.reset(new Emulator());
 		_historyPlayer->Initialize();
 		_historyPlayer->GetSettings()->CopySettings(*_emu->GetSettings());
@@ -59,23 +51,8 @@ extern "C"
 
 		_historyPlayer->GetSettings()->GetEmulationConfig().EmulationSpeed = 100;
 
-		if(_softwareRenderer) {
-			_historyRenderer.reset(new SoftwareRenderer(_historyPlayer.get()));
-		} else {
-#ifdef _WIN32
-			_historyRenderer.reset(new Renderer(_historyPlayer.get(), (HWND)viewerHandle));
-#elif __APPLE__
-			_historyRenderer.reset(new SoftwareRenderer(_historyPlayer.get()));
-#else
-			_historyRenderer.reset(new LinuxOglRenderer(_historyPlayer.get(), viewerHandle));
-#endif
-		}
-
-#ifdef _WIN32
-		_historySoundManager.reset(SoundManager::Create(_historyPlayer.get(), (HWND)windowHandle));
-#else
-		_historySoundManager.reset(SdlSoundManager::Create(_historyPlayer.get()));
-#endif
+		// Headless history playback uses the software renderer and no desktop audio device.
+		_historyRenderer.reset(new SoftwareRenderer(_historyPlayer.get()));
 	}
 
 	DllExport HistoryViewerState __stdcall HistoryViewerGetState()

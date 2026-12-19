@@ -1,0 +1,326 @@
+name: Build MCP
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'mcp-v*'
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
+
+jobs:
+  windows:
+    name: Windows CI
+    runs-on: windows-2025-vs2026
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Setup MSBuild.exe
+        uses: microsoft/setup-msbuild@v3
+        with:
+          msbuild-architecture: x64
+
+      - name: Install .NET Core
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Build InteropDLL
+        run: msbuild Mesen.sln -nologo -m -p:Configuration=Release -p:Platform=x64 -t:Clean,InteropDLL
+
+      - name: Build AutomationHost
+        run: dotnet build AutomationHost/AutomationHost.csproj -c Release
+
+      - name: Copy MesenCore next to host
+        shell: pwsh
+        run: |
+          $hostOut = 'AutomationHost/bin/Release/net9.0'
+          $core = 'bin/win-x64/Release/MesenCore.dll'
+          if (!(Test-Path $core)) { throw "MesenCore.dll not found at $core" }
+          Copy-Item $core (Join-Path $hostOut 'MesenCore.dll') -Force
+
+      - name: Build AutomationHost tests
+        run: dotnet build AutomationHost.Tests/AutomationHost.Tests.csproj -c Release
+
+      - name: Run AutomationHost tests
+        shell: pwsh
+        env:
+          MESEN_HOST: ${{ github.workspace }}\AutomationHost\bin\Release\net9.0\AutomationHost.exe
+          AUTOMATION_HOST: ${{ github.workspace }}\AutomationHost\bin\Release\net9.0\AutomationHost.exe
+          MESEN_CORE_PATH: ${{ github.workspace }}\AutomationHost\bin\Release\net9.0\MesenCore.dll
+        run: |
+          $tests = '.\AutomationHost.Tests\bin\Release\net9.0\AutomationHost.Tests.exe'
+          if (!(Test-Path $tests)) { throw "Test executable not found at $tests" }
+          & $tests $env:MESEN_HOST
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mcp/package-lock.json
+
+      - name: Build and test MCP
+        working-directory: mcp
+        env:
+          MESEN_HOST: ${{ github.workspace }}\AutomationHost\bin\Release\net9.0\AutomationHost.exe
+        run: |
+          npm ci
+          npm run build
+          npm test
+
+      - name: Upload Windows CI artifact
+        uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request'
+        with:
+          name: AutomationHost (Windows CI)
+          path: |
+            AutomationHost/bin/Release/net9.0/AutomationHost.exe
+            AutomationHost/bin/Release/net9.0/MesenCore.dll
+            bin/win-x64/Release/MesenCore.dll
+
+  linux:
+    name: Linux CI
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Install .NET Core
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qy
+          # Compilers are already installed on GitHub's runners; default `make core` uses clang.
+          sudo apt-get install -qy clang
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mcp/package-lock.json
+
+      - name: Build native core
+        run: make -j$(nproc) core
+
+      - name: Place MesenCore.so next to host output
+        run: |
+          mkdir -p bin/linux-x64/Release AutomationHost/bin/Release/net9.0
+          cp InteropDLL/obj.linux-x64/MesenCore.so bin/linux-x64/Release/MesenCore.so
+          cp InteropDLL/obj.linux-x64/MesenCore.so AutomationHost/bin/Release/net9.0/MesenCore.so
+
+      - name: Build AutomationHost
+        run: dotnet build AutomationHost/AutomationHost.csproj -c Release
+
+      - name: Copy MesenCore.so beside built host
+        run: |
+          host_out=AutomationHost/bin/Release/net9.0
+          cp InteropDLL/obj.linux-x64/MesenCore.so "$host_out/MesenCore.so"
+          chmod +x "$host_out/AutomationHost"
+
+      - name: Build AutomationHost tests
+        run: dotnet build AutomationHost.Tests/AutomationHost.Tests.csproj -c Release
+
+      - name: Run AutomationHost tests
+        env:
+          MESEN_HOST: ${{ github.workspace }}/AutomationHost/bin/Release/net9.0/AutomationHost
+          AUTOMATION_HOST: ${{ github.workspace }}/AutomationHost/bin/Release/net9.0/AutomationHost
+          MESEN_CORE_PATH: ${{ github.workspace }}/AutomationHost/bin/Release/net9.0/MesenCore.so
+        run: |
+          tests=./AutomationHost.Tests/bin/Release/net9.0/AutomationHost.Tests
+          chmod +x "$tests"
+          "$tests" "$MESEN_HOST"
+
+      - name: Build and test MCP
+        working-directory: mcp
+        env:
+          MESEN_HOST: ${{ github.workspace }}/AutomationHost/bin/Release/net9.0/AutomationHost
+        run: |
+          npm ci
+          npm run build
+          npm test
+
+      - name: Upload Linux CI artifact
+        uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request'
+        with:
+          name: AutomationHost (Linux CI)
+          path: |
+            AutomationHost/bin/Release/net9.0/AutomationHost
+            AutomationHost/bin/Release/net9.0/MesenCore.so
+            InteropDLL/obj.linux-x64/MesenCore.so
+
+  release:
+    name: Release ${{ matrix.os }}
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/mcp-v')
+    needs: [windows, linux]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows
+            runner: windows-2025-vs2026
+            rid: win-x64
+            host_name: AutomationHost.exe
+            core_name: MesenCore.dll
+            zip_root: mesen-mcp-windows
+          - os: linux
+            runner: ubuntu-22.04
+            rid: linux-x64
+            host_name: AutomationHost
+            core_name: MesenCore.so
+            zip_root: mesen-mcp-linux
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Setup MSBuild.exe
+        if: matrix.os == 'windows'
+        uses: microsoft/setup-msbuild@v3
+        with:
+          msbuild-architecture: x64
+
+      - name: Install .NET Core
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mcp/package-lock.json
+
+      - name: Install Linux dependencies
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update -qy
+          sudo apt-get install -qy clang zip
+
+      - name: Build Windows native core
+        if: matrix.os == 'windows'
+        run: msbuild Mesen.sln -nologo -m -p:Configuration=Release -p:Platform=x64 -t:Clean,InteropDLL
+
+      - name: Build Linux native core
+        if: matrix.os == 'linux'
+        run: make -j$(nproc) core
+
+      - name: Publish self-contained host
+        run: dotnet publish AutomationHost/AutomationHost.csproj -c Release -r ${{ matrix.rid }} --self-contained true
+
+      - name: Build MCP production bundle
+        working-directory: mcp
+        shell: bash
+        run: |
+          npm ci
+          npm run build
+          rm -rf node_modules
+          # `prepare` runs `npm run build`, which needs TypeScript; skip scripts on the production reinstall.
+          npm ci --omit=dev --ignore-scripts
+
+      - name: Assemble Windows zip layout
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          $root = '${{ matrix.zip_root }}'
+          $publish = 'AutomationHost/bin/Release/net9.0/${{ matrix.rid }}/publish'
+          $core = 'bin/win-x64/Release/MesenCore.dll'
+          if (!(Test-Path "$publish/${{ matrix.host_name }}")) { throw "Published host not found" }
+          if (!(Test-Path $core)) { throw "MesenCore.dll not found at $core" }
+          New-Item -ItemType Directory -Force -Path "$root/mcp" | Out-Null
+          Copy-Item "$publish/${{ matrix.host_name }}" "$root/${{ matrix.host_name }}"
+          Copy-Item $core "$root/${{ matrix.core_name }}"
+          Copy-Item 'AutomationHost/PROTOCOL.md' "$root/PROTOCOL.md"
+          Copy-Item 'mcp/README.md' "$root/README.md"
+          Copy-Item 'mcp/dist' "$root/mcp/dist" -Recurse
+          Copy-Item 'mcp/layouts' "$root/mcp/layouts" -Recurse
+          Copy-Item 'mcp/docs' "$root/mcp/docs" -Recurse
+          Copy-Item 'mcp/package.json' "$root/mcp/package.json"
+          Copy-Item 'mcp/node_modules' "$root/mcp/node_modules" -Recurse
+          Compress-Archive -Path $root -DestinationPath "${{ matrix.zip_root }}.zip" -Force
+
+      - name: Assemble Linux zip layout
+        if: matrix.os == 'linux'
+        run: |
+          root='${{ matrix.zip_root }}'
+          publish="AutomationHost/bin/Release/net9.0/${{ matrix.rid }}/publish"
+          core='InteropDLL/obj.linux-x64/MesenCore.so'
+          test -f "$publish/${{ matrix.host_name }}"
+          test -f "$core"
+          mkdir -p "$root/mcp"
+          cp "$publish/${{ matrix.host_name }}" "$root/${{ matrix.host_name }}"
+          chmod +x "$root/${{ matrix.host_name }}"
+          cp "$core" "$root/${{ matrix.core_name }}"
+          cp AutomationHost/PROTOCOL.md "$root/PROTOCOL.md"
+          cp mcp/README.md "$root/README.md"
+          cp -a mcp/dist "$root/mcp/dist"
+          cp -a mcp/layouts "$root/mcp/layouts"
+          cp -a mcp/docs "$root/mcp/docs"
+          cp mcp/package.json "$root/mcp/package.json"
+          cp -a mcp/node_modules "$root/mcp/node_modules"
+          zip -r "${{ matrix.zip_root }}.zip" "$root"
+
+      - name: Upload release zip
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.zip_root }}
+          path: ${{ matrix.zip_root }}.zip
+
+  github-release:
+    name: GitHub Release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/mcp-v')
+    needs: [release]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Download Windows zip
+        uses: actions/download-artifact@v7
+        with:
+          name: mesen-mcp-windows
+
+      - name: Download Linux zip
+        uses: actions/download-artifact@v7
+        with:
+          name: mesen-mcp-linux
+
+      - name: Create GitHub Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            mesen-mcp-windows.zip \
+            mesen-mcp-linux.zip \
+            --repo "${GH_REPO}" \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes

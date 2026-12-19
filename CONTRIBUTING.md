@@ -25,7 +25,7 @@ When in doubt, follow the formatting you see elsewhere in the project.
 
 # Guidance
 
-- Performance: Changes may be rejected if they cause a drop in maximum FPS (press F9 to run at an unlocked framerate and F10 to view the FPS). Where possible, ensure that your changes avoid doing things like adding if statements to hot paths.
+- Performance: Changes may be rejected if they cause a drop in maximum FPS. Where possible, ensure that your changes avoid doing things like adding if statements to hot paths.
 - Warnings: The MesenCE MSVC builds treat warnings as errors. These must be resolved before code can be accepted.
 - Commit messages: Including context and test ROMs with your pull requests allows us to more easily and quickly evaluate the code. If we don't understand a change, it is less likely to be accepted.
 - Usefulness: Changes and features may not be accepted if we determine they're not useful enough or they are out of scope. MesenCE is not intended to cover every niche use case.

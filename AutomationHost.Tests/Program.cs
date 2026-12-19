@@ -1,0 +1,519 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+
+namespace Mesen.AutomationHost.Tests
+{
+	internal static class Program
+	{
+		private static int _failed;
+		private static int _passed;
+
+		private static int Main(string[] args)
+		{
+			string hostPath = FindHost(args);
+			if(!File.Exists(hostPath)) {
+				Console.Error.WriteLine("FAIL host_missing: AutomationHost executable not found at " + hostPath);
+				return 2;
+			}
+
+			string work = Path.Combine(Path.GetTempPath(), "mesence-automation-tests-" + Guid.NewGuid().ToString("N"));
+			Directory.CreateDirectory(work);
+			try {
+				Run("smoke_missing_rom", () => SmokeMissingRom(hostPath, Path.Combine(work, "home-smoke")));
+				string romA = SnesTestRom.Write(Path.Combine(work, "roms"), "auto_a.sfc", "MESENCE AUTO A");
+				string romB = SnesTestRom.Write(Path.Combine(work, "roms"), "auto_b.sfc", "MESENCE AUTO B");
+				Run("snes_fixture", () => SnesFixture(hostPath, Path.Combine(work, "home-snes"), romA, romB));
+				Run("snes_debug", () => SnesDebug(hostPath, Path.Combine(work, "home-debug"), romA));
+				Run("snes_missing_features", () => SnesMissingFeatures(hostPath, Path.Combine(work, "home-missing"), romA));
+				string? alttpEnv = Environment.GetEnvironmentVariable("MESEN_TEST_ROM");
+				string alttp = !string.IsNullOrWhiteSpace(alttpEnv)
+					? alttpEnv
+					: @"C:\Users\cody\Projects\alttpr-baserom\alttp_rando.sfc";
+				if(File.Exists(alttp)) {
+					Run("alttp_boot_smoke", () => AlttpSmoke(hostPath, Path.Combine(work, "home-alttp"), alttp));
+				} else {
+					Console.WriteLine("SKIP alttp_boot_smoke: ROM not found");
+				}
+			} finally {
+				try { Directory.Delete(work, true); } catch { }
+			}
+
+			Console.WriteLine($"Passed: {_passed}  Failed: {_failed}");
+			return _failed == 0 ? 0 : 1;
+		}
+
+		private static void Run(string name, Action test)
+		{
+			try {
+				test();
+				_passed++;
+				Console.WriteLine("PASS " + name);
+			} catch(Exception ex) {
+				_failed++;
+				Console.WriteLine("FAIL " + name + ": " + ex.Message);
+			}
+		}
+
+		private static void SmokeMissingRom(string hostPath, string home)
+		{
+			using HostClient client = HostClient.Start(hostPath, home);
+			JsonElement ping = client.Call("ping");
+			Assert(ping.GetProperty("pong").GetBoolean(), "ping should succeed without a ROM");
+			Assert(ping.GetProperty("protocol_version").GetInt32() == 2, "ping should advertise protocol v2");
+
+			JsonElement info = client.Call("get_info");
+			Assert(!info.GetProperty("running").GetBoolean(), "host should start with no ROM");
+
+			HostError error = client.CallError("load_rom", new Dictionary<string, object?> { ["path"] = Path.Combine(home, "missing.sfc") });
+			Assert(error.Code == "rom_not_found" || error.Code == "load_failed", "missing ROM should fail clearly, got " + error.Code);
+
+			HostError noRom = client.CallError("frame_advance", new Dictionary<string, object?> { ["count"] = 1 });
+			Assert(noRom.Code == "no_rom", "frame_advance without ROM should be no_rom");
+
+			client.ShutdownAndWait(TimeSpan.FromSeconds(8));
+		}
+
+		private static void SnesFixture(string hostPath, string home, string romA, string romB)
+		{
+			using HostClient client = HostClient.Start(hostPath, home);
+			JsonElement loaded = client.Call("load_rom", new Dictionary<string, object?> { ["path"] = romA });
+			Assert(loaded.GetProperty("running").GetBoolean(), "ROM should be running");
+			Assert(loaded.GetProperty("paused").GetBoolean(), "ROM should start paused");
+
+			uint idleStart = loaded.GetProperty("frame_count").GetUInt32();
+			Thread.Sleep(250);
+			JsonElement idle = client.Call("get_info");
+			Assert(idle.GetProperty("frame_count").GetUInt32() == idleStart, "idle pause must not advance frames");
+
+			JsonElement advanced = client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 12 });
+			Assert(advanced.GetProperty("frames_advanced").GetUInt32() == 12, "frame_advance count must be exact, got " + advanced.GetProperty("frames_advanced").GetUInt32());
+			Assert(advanced.GetProperty("paused").GetBoolean(), "frame_advance must leave the emulator paused");
+			Assert(!advanced.GetProperty("debugger_break").GetBoolean(), "frame_advance should not report a debugger break for PauseOnNextFrame");
+
+			JsonElement infoAfterAdvance = client.Call("get_info");
+			Assert(infoAfterAdvance.GetProperty("master_clock").GetUInt64() > 0, "master_clock should be reported after frames");
+			Assert(infoAfterAdvance.GetProperty("domains").GetArrayLength() > 0, "loaded console should advertise memory domains");
+			bool hasWorkRam = false;
+			foreach(JsonElement domain in infoAfterAdvance.GetProperty("domains").EnumerateArray()) {
+				if(string.Equals(domain.GetString(), "snesWorkRam", StringComparison.OrdinalIgnoreCase)) {
+					hasWorkRam = true;
+				}
+			}
+			Assert(hasWorkRam, "SNES domains should include snesWorkRam");
+
+			ulong pausedClock = infoAfterAdvance.GetProperty("master_clock").GetUInt64();
+			JsonElement pausedReadA = client.Call("read_range", new Dictionary<string, object?> {
+				["domain"] = "snesWorkRam",
+				["address"] = 0x10,
+				["length"] = 2
+			});
+			Thread.Sleep(150);
+			JsonElement pausedInfo = client.Call("get_info");
+			Assert(pausedInfo.GetProperty("paused").GetBoolean(), "idle hold must remain paused");
+			JsonElement pausedReadB = client.Call("read_range", new Dictionary<string, object?> {
+				["domain"] = "snesWorkRam",
+				["address"] = 0x10,
+				["length"] = 2
+			});
+			Assert(pausedReadA.GetProperty("data").GetString() == pausedReadB.GetProperty("data").GetString(), "paused reads must stay stable");
+			Assert(pausedInfo.GetProperty("master_clock").GetUInt64() == pausedClock, "paused master_clock must stay stable");
+
+			client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 2 });
+			JsonElement clockAfter = client.Call("get_info");
+			Assert(clockAfter.GetProperty("master_clock").GetUInt64() > pausedClock, "master_clock should advance with frames");
+
+			JsonElement shot = client.Call("screenshot");
+			byte[] png = Convert.FromBase64String(shot.GetProperty("png_base64").GetString() ?? "");
+			Assert(png.Length > 8, "screenshot PNG must be nonempty");
+			Assert(png[0] == 0x89 && png[1] == 0x50 && png[2] == 0x4E && png[3] == 0x47, "screenshot must start with PNG magic");
+			Assert(shot.GetProperty("width").GetUInt32() == infoAfterAdvance.GetProperty("screen_width").GetUInt32(), "screenshot width must match visible screen_width");
+			Assert(shot.GetProperty("height").GetUInt32() == infoAfterAdvance.GetProperty("screen_height").GetUInt32(), "screenshot height must match visible screen_height");
+
+			JsonElement hash = client.Call("frame_hash");
+			Assert(!string.IsNullOrWhiteSpace(hash.GetProperty("hash").GetString()), "frame hash should be present");
+
+			client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 8 });
+			JsonElement wram = client.Call("read_range", new Dictionary<string, object?> {
+				["domain"] = "snesWorkRam",
+				["address"] = 0x10,
+				["length"] = 2
+			});
+			byte[] before = Convert.FromBase64String(wram.GetProperty("data").GetString() ?? "");
+			Assert(before.Length == 2, "WRAM read should return 2 bytes");
+			Assert(before[0] > 0, "NMI handler should increment the WRAM frame counter");
+
+			JsonElement saved = client.Call("mem_state", new Dictionary<string, object?> { ["op"] = "save" });
+			string blob = saved.GetProperty("data").GetString() ?? "";
+			Assert(blob.Length > 16, "mem_state save should return a blob");
+
+			client.Call("set_input", new Dictionary<string, object?> {
+				["port"] = 0,
+				["buttons"] = new Dictionary<string, object?> { ["a"] = true }
+			});
+			client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 6 });
+			JsonElement afterInput = client.Call("read_range", new Dictionary<string, object?> {
+				["domain"] = "snesMemory",
+				["address"] = 0x4218,
+				["length"] = 2
+			});
+			byte[] inputBytes = Convert.FromBase64String(afterInput.GetProperty("data").GetString() ?? "");
+			Assert(inputBytes.Length == 2, "Joypad register read should return $4218-$4219");
+			Assert(((inputBytes[0] | inputBytes[1]) & 0x80) != 0, "A button override should be visible in $4218/$4219, got 0x" + inputBytes[0].ToString("X2") + " 0x" + inputBytes[1].ToString("X2"));
+
+			client.Call("mem_state", new Dictionary<string, object?> { ["op"] = "load", ["data"] = blob });
+			JsonElement restored = client.Call("read_range", new Dictionary<string, object?> {
+				["domain"] = "snesWorkRam",
+				["address"] = 0x10,
+				["length"] = 2
+			});
+			byte[] after = Convert.FromBase64String(restored.GetProperty("data").GetString() ?? "");
+			Assert(after[0] == before[0] && after[1] == before[1], "save/restore should round-trip WRAM");
+
+			client.Call("load_rom", new Dictionary<string, object?> { ["path"] = romB });
+			HostError wrong = client.CallError("mem_state", new Dictionary<string, object?> { ["op"] = "load", ["data"] = blob });
+			Assert(wrong.Code == "invalid_state", "wrong-ROM state should be rejected, got " + wrong.Code);
+
+			client.ShutdownAndWait(TimeSpan.FromSeconds(8));
+		}
+
+		private static void SnesDebug(string hostPath, string home, string rom)
+		{
+			using HostClient client = HostClient.Start(hostPath, home);
+			client.Call("load_rom", new Dictionary<string, object?> { ["path"] = rom });
+			client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 8 });
+
+			JsonElement regs = client.Call("get_registers");
+			Assert(regs.GetProperty("registers").GetProperty("PC").GetUInt32() > 0, "PC should be readable");
+
+			JsonElement disasm = client.Call("disassemble", new Dictionary<string, object?> { ["address"] = 0x8030, ["count"] = 2 });
+			string text = disasm.GetProperty("instructions")[0].GetProperty("disasm").GetString() ?? "";
+			Assert(text.IndexOf("WAI", StringComparison.OrdinalIgnoreCase) >= 0, "WAI loop should disassemble, got " + text);
+
+			JsonElement added = client.Call("add_breakpoint", new Dictionary<string, object?> {
+				["type"] = "exec",
+				["address"] = 0x8030,
+				["pause_on_hit"] = true,
+				["pause_mode"] = "frame_end",
+				["name"] = "wai"
+			});
+			Assert(!string.IsNullOrWhiteSpace(added.GetProperty("id").GetString()), "breakpoint id");
+
+			JsonElement advanced = client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 4 });
+			Assert(advanced.GetProperty("paused").GetBoolean(), "frame-end breakpoint should leave the host paused");
+
+			JsonElement hits = client.Call("get_breakpoint_hits", new Dictionary<string, object?> { ["clear"] = true });
+			Assert(hits.GetProperty("hits").GetArrayLength() > 0, "expected breakpoint hits");
+			string stopKind = hits.GetProperty("hits")[0].GetProperty("stop_kind").GetString() ?? "";
+			Assert(stopKind == "frame_end" || stopKind == "exact" || stopKind == "none", "stop_kind should be reported, got " + stopKind);
+			Assert(hits.GetProperty("hits")[0].GetProperty("master_clock").GetUInt64() > 0, "breakpoint hits must include master_clock");
+			Assert(hits.GetProperty("hits")[0].TryGetProperty("cycle", out _), "breakpoint hits must include cycle");
+			Assert(hits.GetProperty("hits")[0].TryGetProperty("scanline", out _), "breakpoint hits must include scanline");
+
+			JsonElement layers = client.Call("layers_get");
+			Assert(layers.GetProperty("layers").GetProperty("bg1").GetBoolean(), "bg1 should start enabled");
+			client.Call("layers_set", new Dictionary<string, object?> {
+				["layers"] = new Dictionary<string, object?> { ["bg1"] = false }
+			});
+			JsonElement layersAfter = client.Call("layers_get");
+			Assert(!layersAfter.GetProperty("layers").GetProperty("bg1").GetBoolean(), "bg1 should disable");
+
+			JsonElement speed = client.Call("get_speed");
+			Assert(speed.GetProperty("frameskip").GetUInt32() == 0, "default frameskip must stay 0");
+			HostError skip = client.CallError("set_speed", new Dictionary<string, object?> { ["frameskip"] = 1 });
+			Assert(skip.Code == "unsupported", "frameskip > 0 must be rejected, got " + skip.Code);
+
+			JsonElement movie = client.Call("movie_status");
+			Assert(!movie.GetProperty("playing").GetBoolean(), "movie should not be playing");
+
+			client.Call("remove_breakpoint", new Dictionary<string, object?> { ["all"] = true });
+
+			JsonElement stepped = client.Call("step", new Dictionary<string, object?> { ["type"] = "instruction", ["count"] = 1 });
+			Assert(stepped.GetProperty("status").GetProperty("paused").GetBoolean(), "step should leave the emulator paused");
+
+			JsonElement eval = client.Call("eval", new Dictionary<string, object?> { ["expression"] = "pc" });
+			Assert(eval.TryGetProperty("result_type", out _), "eval should return result_type");
+
+			JsonElement stack = client.Call("callstack");
+			Assert(stack.TryGetProperty("frames", out _), "callstack should return frames");
+
+			JsonElement cpu = client.Call("get_cpu_state");
+			Assert(cpu.GetProperty("registers").GetProperty("PC").GetUInt32() > 0, "cpu state PC should be readable");
+
+			JsonElement ppu = client.Call("get_ppu_state");
+			Assert(ppu.TryGetProperty("scanline", out _), "ppu state should include scanline");
+
+			client.Call("trace", new Dictionary<string, object?> { ["action"] = "start" });
+			client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 2 });
+			JsonElement trace = client.Call("trace", new Dictionary<string, object?> { ["action"] = "read", ["limit"] = 10, ["offset"] = 0 });
+			Assert(trace.TryGetProperty("rows", out _), "trace read should return rows");
+			client.Call("trace", new Dictionary<string, object?> { ["action"] = "stop" });
+			client.Call("trace", new Dictionary<string, object?> { ["action"] = "clear" });
+
+			client.Call("freeze", new Dictionary<string, object?> { ["action"] = "freeze", ["address"] = 0x10, ["length"] = 1 });
+			JsonElement frozen = client.Call("freeze", new Dictionary<string, object?> { ["action"] = "list", ["address"] = 0x10, ["length"] = 1 });
+			Assert(frozen.TryGetProperty("count", out _), "freeze list should report count");
+			client.Call("freeze", new Dictionary<string, object?> { ["action"] = "unfreeze", ["address"] = 0x10, ["length"] = 1 });
+
+			JsonElement counts = client.Call("access_counts", new Dictionary<string, object?> {
+				["action"] = "get",
+				["domain"] = "snesWorkRam",
+				["address"] = 0,
+				["length"] = 8
+			});
+			Assert(counts.GetProperty("counts").GetArrayLength() > 0, "access counts should return rows");
+			client.Call("access_counts", new Dictionary<string, object?> { ["action"] = "reset" });
+
+			JsonElement cdl = client.Call("cdl", new Dictionary<string, object?> { ["action"] = "stats", ["domain"] = "snesPrgRom" });
+			Assert(cdl.TryGetProperty("total_bytes", out _), "cdl stats should include total_bytes");
+
+			client.Call("labels", new Dictionary<string, object?> {
+				["action"] = "set",
+				["address"] = 0x8030,
+				["domain"] = "snesMemory",
+				["label"] = "wai_loop"
+			});
+			JsonElement label = client.Call("labels", new Dictionary<string, object?> {
+				["action"] = "lookup",
+				["address"] = 0x8030,
+				["domain"] = "snesMemory"
+			});
+			Assert(label.GetProperty("found").GetBoolean(), "label lookup should find the set label");
+			client.Call("labels", new Dictionary<string, object?> { ["action"] = "clear" });
+
+			client.ShutdownAndWait(TimeSpan.FromSeconds(8));
+		}
+
+		private static void AlttpSmoke(string hostPath, string home, string rom)
+		{
+			using HostClient client = HostClient.Start(hostPath, home);
+			JsonElement loaded = client.Call("load_rom", new Dictionary<string, object?> { ["path"] = rom });
+			Assert(loaded.GetProperty("running").GetBoolean(), "ALTTP ROM should load");
+			Assert(string.Equals(loaded.GetProperty("console").GetString(), "snes", StringComparison.OrdinalIgnoreCase), "ALTTP should report snes");
+			client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 30 });
+			JsonElement info = client.Call("get_info");
+			JsonElement shot = client.Call("screenshot");
+			Assert(shot.GetProperty("width").GetUInt32() == info.GetProperty("screen_width").GetUInt32(), "ALTTP screenshot width should match visible size");
+			Assert(shot.GetProperty("height").GetUInt32() == info.GetProperty("screen_height").GetUInt32(), "ALTTP screenshot height should match visible size");
+			Assert(info.GetProperty("master_clock").GetUInt64() > 0, "ALTTP master_clock should advance");
+
+			JsonElement events = client.Call("events", new Dictionary<string, object?> { ["action"] = "snapshot" });
+			Assert(events.GetProperty("count").GetUInt32() > 0, "ALTTP event snapshot should return events");
+			JsonElement sprites = client.Call("ppu_view", new Dictionary<string, object?> { ["kind"] = "sprites", ["limit"] = 8 });
+			Assert(sprites.TryGetProperty("total", out _), "ALTTP sprites summary should include total");
+			client.ShutdownAndWait(TimeSpan.FromSeconds(8));
+		}
+
+		private static void SnesMissingFeatures(string hostPath, string home, string rom)
+		{
+			using HostClient client = HostClient.Start(hostPath, home);
+			client.Call("load_rom", new Dictionary<string, object?> { ["path"] = rom });
+			client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 8 });
+
+			JsonElement snap = client.Call("events", new Dictionary<string, object?> { ["action"] = "snapshot" });
+			Assert(snap.GetProperty("count").GetUInt32() > 0, "event snapshot should return at least one event after frames run");
+			JsonElement listed = client.Call("events", new Dictionary<string, object?> { ["action"] = "list", ["limit"] = 10, ["offset"] = 0 });
+			Assert(listed.GetProperty("events").GetArrayLength() > 0, "event list should return compact rows");
+			Assert(listed.GetProperty("events")[0].TryGetProperty("type", out _), "event rows include type");
+			Assert(listed.GetProperty("events")[0].TryGetProperty("scanline", out _), "event rows include scanline");
+			Assert(listed.GetProperty("events")[0].TryGetProperty("cycle", out _), "event rows include cycle");
+
+			JsonElement palette = client.Call("ppu_view", new Dictionary<string, object?> { ["kind"] = "palette" });
+			Assert(palette.GetProperty("cgram_size").GetUInt32() == 512, "SNES palette dump should be CGRAM-sized, got " + palette.GetProperty("cgram_size").GetUInt32());
+			byte[] cgram = Convert.FromBase64String(palette.GetProperty("cgram").GetString() ?? "");
+			Assert(cgram.Length == 512, "SNES CGRAM dump should be 512 bytes");
+			JsonElement sprites = client.Call("ppu_view", new Dictionary<string, object?> { ["kind"] = "sprites", ["limit"] = 8 });
+			Assert(sprites.GetProperty("total").GetUInt32() == 128, "SNES sprite dump should report 128 sprites");
+
+			JsonElement assembled = client.Call("assemble", new Dictionary<string, object?> {
+				["code"] = "NOP",
+				["address"] = 0x8000
+			});
+			Assert(assembled.GetProperty("ok").GetBoolean(), "NOP should assemble");
+			Assert(assembled.GetProperty("bytes")[0].GetByte() == 0xEA, "NOP should assemble to EA");
+
+			JsonElement converted = client.Call("cheats", new Dictionary<string, object?> {
+				["action"] = "convert",
+				["type"] = "snes_pro_action_replay",
+				["code"] = "7E0010FF"
+			});
+			Assert(converted.GetProperty("ok").GetBoolean(), "PAR cheat should convert");
+			Assert(converted.GetProperty("address").GetUInt32() == 0x10, "WRAM PAR address should be domain-relative 0x10");
+
+			JsonElement set = client.Call("cheats", new Dictionary<string, object?> {
+				["action"] = "set",
+				["cheats"] = new object[] {
+					new Dictionary<string, object?> { ["type"] = "snes_pro_action_replay", ["code"] = "7E0010FF" }
+				}
+			});
+			Assert(set.GetProperty("count").GetUInt32() == 1, "cheat set should apply one code");
+			Assert(set.TryGetProperty("status", out _), "cheat set should return status");
+			JsonElement listedCheats = client.Call("cheats", new Dictionary<string, object?> { ["action"] = "list" });
+			Assert(listedCheats.GetProperty("count").GetUInt32() == 1, "cheat list should remember the applied code");
+			JsonElement cleared = client.Call("cheats", new Dictionary<string, object?> { ["action"] = "clear" });
+			Assert(cleared.GetProperty("count").GetUInt32() == 0, "cheat clear should empty the list");
+			Assert(cleared.TryGetProperty("status", out _), "cheat clear should return status");
+
+			client.Call("profiler", new Dictionary<string, object?> { ["action"] = "reset" });
+			client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 4 });
+			JsonElement profiler = client.Call("profiler", new Dictionary<string, object?> { ["action"] = "get", ["limit"] = 20, ["offset"] = 0 });
+			Assert(profiler.TryGetProperty("rows", out _), "profiler get should return rows");
+			Assert(profiler.TryGetProperty("cpu_usage", out _), "profiler get should include cpu_usage");
+
+			client.ShutdownAndWait(TimeSpan.FromSeconds(8));
+		}
+
+		private static string FindHost(string[] args)
+		{
+			if(args.Length > 0 && File.Exists(args[0])) {
+				return Path.GetFullPath(args[0]);
+			}
+			string? env = Environment.GetEnvironmentVariable("AUTOMATION_HOST");
+			if(!string.IsNullOrWhiteSpace(env) && File.Exists(env)) {
+				return Path.GetFullPath(env);
+			}
+
+			string baseDir = AppContext.BaseDirectory;
+			string repoRoot = Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", ".."));
+			string[] hostNames = { "AutomationHost.exe", "AutomationHost" };
+			List<string> candidates = new();
+			foreach(string name in hostNames) {
+				candidates.Add(Path.GetFullPath(Path.Combine(repoRoot, "AutomationHost", "bin", "Release", "net9.0", name)));
+				candidates.Add(Path.GetFullPath(Path.Combine(repoRoot, "AutomationHost", "bin", "Debug", "net9.0", name)));
+				candidates.Add(Path.GetFullPath(Path.Combine(repoRoot, "bin", "linux-x64", "Release", name)));
+				candidates.Add(Path.GetFullPath(Path.Combine(repoRoot, "bin", "linux-x64", "Debug", name)));
+				candidates.Add(Path.Combine(baseDir, name));
+				candidates.Add(Path.GetFullPath(Path.Combine(repoRoot, name)));
+			}
+			foreach(string candidate in candidates) {
+				if(File.Exists(candidate)) {
+					return candidate;
+				}
+			}
+			return candidates[0];
+		}
+
+		private static void Assert(bool condition, string message)
+		{
+			if(!condition) {
+				throw new Exception(message);
+			}
+		}
+	}
+
+	internal readonly record struct HostError(string Code, string Message);
+
+	internal sealed class HostClient : IDisposable
+	{
+		private readonly Process _process;
+		private readonly StreamWriter _stdin;
+		private readonly StreamReader _stdout;
+		private int _nextId = 1;
+
+		private HostClient(Process process)
+		{
+			_process = process;
+			_stdin = process.StandardInput;
+			_stdout = process.StandardOutput;
+		}
+
+		public static HostClient Start(string hostPath, string home)
+		{
+			Directory.CreateDirectory(home);
+			ProcessStartInfo psi = new() {
+				FileName = hostPath,
+				Arguments = "--home \"" + home + "\"",
+				UseShellExecute = false,
+				RedirectStandardInput = true,
+				RedirectStandardOutput = true,
+				RedirectStandardError = true,
+				CreateNoWindow = true,
+				WorkingDirectory = Path.GetDirectoryName(hostPath) ?? Environment.CurrentDirectory
+			};
+			Process process = Process.Start(psi) ?? throw new Exception("failed to start host");
+			process.ErrorDataReceived += (_, e) => {
+				if(!string.IsNullOrEmpty(e.Data)) {
+					Console.Error.WriteLine("[host] " + e.Data);
+				}
+			};
+			process.BeginErrorReadLine();
+			return new HostClient(process);
+		}
+
+		public JsonElement Call(string method, Dictionary<string, object?>? parms = null)
+		{
+			JsonDocument doc = Send(method, parms);
+			JsonElement root = doc.RootElement.Clone();
+			doc.Dispose();
+			if(!root.GetProperty("ok").GetBoolean()) {
+				throw new Exception(method + " failed: " + root.GetProperty("error").GetRawText());
+			}
+			return root.GetProperty("result").Clone();
+		}
+
+		public HostError CallError(string method, Dictionary<string, object?>? parms = null)
+		{
+			JsonDocument doc = Send(method, parms);
+			JsonElement root = doc.RootElement;
+			if(root.GetProperty("ok").GetBoolean()) {
+				throw new Exception(method + " unexpectedly succeeded");
+			}
+			JsonElement error = root.GetProperty("error");
+			HostError result = new(error.GetProperty("code").GetString() ?? "", error.GetProperty("message").GetString() ?? "");
+			doc.Dispose();
+			return result;
+		}
+
+		public void ShutdownAndWait(TimeSpan timeout)
+		{
+			try {
+				Call("shutdown");
+			} catch {
+				try { _stdin.Close(); } catch { }
+			}
+
+			if(!_process.WaitForExit((int)timeout.TotalMilliseconds)) {
+				try { _process.Kill(true); } catch { }
+				throw new Exception("shutdown was not bounded");
+			}
+		}
+
+		private JsonDocument Send(string method, Dictionary<string, object?>? parms)
+		{
+			int id = _nextId++;
+			Dictionary<string, object?> request = new() {
+				["id"] = id,
+				["method"] = method,
+				["params"] = parms ?? new Dictionary<string, object?>()
+			};
+			string line = JsonSerializer.Serialize(request);
+			_stdin.WriteLine(line);
+			_stdin.Flush();
+
+			string? response = _stdout.ReadLine();
+			if(response == null) {
+				throw new Exception("host closed stdout while waiting for " + method);
+			}
+			if(response.Length == 0 || response[0] != '{') {
+				throw new Exception("non-protocol stdout: " + response);
+			}
+			return JsonDocument.Parse(response);
+		}
+
+		public void Dispose()
+		{
+			try { _stdin.Dispose(); } catch { }
+			try {
+				if(!_process.HasExited) {
+					_process.Kill(true);
+					_process.WaitForExit(2000);
+				}
+			} catch { }
+			_process.Dispose();
+		}
+	}
+}
