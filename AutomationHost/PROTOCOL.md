@@ -77,7 +77,7 @@ Mutating and stepping methods include `status`:
 }
 ```
 
-`stop.reason` is one of: `pause`, `unpause`, `frame_advance`, `reset`, `load_rom`, `close_rom`, `load_state`, `step`, `breakpoint`, `wait`, `none`. `stop.breakpoint_id` is set when a debugger breakpoint caused the stop.
+`stop.reason` is one of: `pause`, `unpause`, `frame_advance`, `reset`, `load_rom`, `close_rom`, `load_state`, `step`, `rewind`, `breakpoint`, `wait`, `none`. `stop.breakpoint_id` is set when a debugger breakpoint caused the stop.
 
 ## Lists
 

@@ -40,6 +40,7 @@ namespace Mesen.AutomationHost.Tests
 				Run("snes_step_back", () => SnesStepBack(hostPath, Path.Combine(work, "home-step-back"), romA));
 				Run("snes_rewind_commit", () => SnesRewindCommit(hostPath, Path.Combine(work, "home-rewind-commit"), romA));
 				Run("snes_rewind_rejects_missing_history", () => SnesRewindRejectsMissingHistory(hostPath, Path.Combine(work, "home-rewind-missing"), romA));
+				Run("snes_rewind_history_clears_on_reset_and_load", () => SnesRewindHistoryClearsOnResetAndLoad(hostPath, Path.Combine(work, "home-rewind-clear"), romA));
 				Run("snes_missing_features", () => SnesMissingFeatures(hostPath, Path.Combine(work, "home-missing"), romA));
 				string? alttpEnv = Environment.GetEnvironmentVariable("MESEN_TEST_ROM");
 				string alttp = !string.IsNullOrWhiteSpace(alttpEnv)
@@ -590,6 +591,35 @@ namespace Mesen.AutomationHost.Tests
 			HostError running = client.CallError("rewind", new Dictionary<string, object?> { ["frames"] = 1, ["timeout_ms"] = 5000 });
 			Assert(running.Code == "not_paused", "rewind while running must fail with not_paused, got " + running.Code);
 			client.Call("pause");
+
+			client.ShutdownAndWait(TimeSpan.FromSeconds(8));
+		}
+
+		private static void SnesRewindHistoryClearsOnResetAndLoad(string hostPath, string home, string rom)
+		{
+			using HostClient client = HostClient.Start(hostPath, home);
+			SettleSnes(client, rom);
+			client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 8, ["timeout_ms"] = 5000 });
+			JsonElement saved = client.Call("mem_state", new Dictionary<string, object?> { ["op"] = "save" });
+			client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 4, ["timeout_ms"] = 5000 });
+
+			client.Call("mem_state", new Dictionary<string, object?> {
+				["op"] = "load",
+				["data"] = saved.GetProperty("data").GetString()
+			});
+			JsonElement afterLoad = client.Call("get_info");
+			HostError loadRewind = client.CallError("rewind", new Dictionary<string, object?> { ["frames"] = 1, ["timeout_ms"] = 5000 });
+			Assert(loadRewind.Code == "no_history", "rewind after load_state must fail closed until new frames are recorded, got " + loadRewind.Code);
+			JsonElement stillLoaded = client.Call("get_info");
+			Assert(stillLoaded.GetProperty("frame_count").GetUInt32() == afterLoad.GetProperty("frame_count").GetUInt32(), "failed rewind after load_state must not change the frame");
+
+			client.Call("frame_advance", new Dictionary<string, object?> { ["count"] = 6, ["timeout_ms"] = 5000 });
+			client.Call("reset");
+			JsonElement afterReset = client.Call("get_info");
+			HostError resetRewind = client.CallError("rewind", new Dictionary<string, object?> { ["frames"] = 1, ["timeout_ms"] = 5000 });
+			Assert(resetRewind.Code == "no_history", "rewind after reset must fail closed until new frames are recorded, got " + resetRewind.Code);
+			JsonElement stillReset = client.Call("get_info");
+			Assert(stillReset.GetProperty("frame_count").GetUInt32() == afterReset.GetProperty("frame_count").GetUInt32(), "failed rewind after reset must not change the frame");
 
 			client.ShutdownAndWait(TimeSpan.FromSeconds(8));
 		}

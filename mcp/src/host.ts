@@ -299,6 +299,15 @@ export class HostClient {
     if (method === "wait_for" && typeof params.max_frames === "number") {
       return computeFrameAdvanceClientTimeout(params.max_frames, this.hostFrameTimeoutMs, this.hostFrameTimeoutSlackMs);
     }
+    if (method === "rewind" || method === "step") {
+      const hostTimeout =
+        typeof params.timeout_ms === "number" && params.timeout_ms > 0
+          ? params.timeout_ms
+          : method === "rewind"
+            ? 20000
+            : 15000;
+      return Math.max(this.timeoutMs, hostTimeout + this.hostFrameTimeoutSlackMs);
+    }
     return this.timeoutMs;
   }
 

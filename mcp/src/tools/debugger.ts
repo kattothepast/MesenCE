@@ -17,7 +17,7 @@ export const DEBUGGER_TOOLS: Tool[] = [
       properties: {
         type: { type: "string", enum: ["instruction", "over", "out", "cpu_cycle", "scanline", "frame", "nmi", "irq", "back_instruction", "back_scanline", "back_frame"], default: "instruction" },
         count: { type: "integer", minimum: 1, default: 1 },
-        timeout_ms: { type: "integer", minimum: 1, default: 5000 },
+        timeout_ms: { type: "integer", minimum: 1, default: 5000, description: "Host timeout. back_* steps default to 15000 when omitted." },
       },
       additionalProperties: false,
     },

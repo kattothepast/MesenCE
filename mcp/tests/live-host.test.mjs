@@ -150,6 +150,7 @@ test("live AutomationHost through MCP sidecar with SNES fixture", async (t) => {
   assert.ok(hits.structuredContent.hits.length > 0);
   assert.ok(hits.structuredContent.hits[0].master_clock > 0);
   await handleToolCall("mesen_breakpoint", { action: "remove", all: true }, client, { launcher });
+  await handleToolCall("mesen_frame_advance", { count: 8 }, client, { launcher });
 
   const layers = await handleToolCall("mesen_layers", { action: "get" }, client, { launcher });
   assert.equal(layers.structuredContent.layers.bg1, true);
@@ -186,6 +187,7 @@ test("live AutomationHost through MCP sidecar with SNES fixture", async (t) => {
   assert.equal(afterBack.structuredContent.registers.PC, beforeBack.structuredContent.registers.PC);
   assert.equal(afterBackInfo.structuredContent.master_clock, beforeBackInfo.structuredContent.master_clock);
 
+  await handleToolCall("mesen_frame_advance", { count: 1 }, client, { launcher });
   const rewindCheckpoint = await handleToolCall("mesen_get_info", {}, client, { launcher });
   await handleToolCall("mesen_frame_advance", { count: 4 }, client, { launcher });
   const rewound = await handleToolCall("mesen_rewind", { frames: 4, timeout_ms: 20000 }, client, { launcher });

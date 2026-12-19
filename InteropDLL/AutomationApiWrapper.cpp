@@ -1377,6 +1377,7 @@ extern "C"
 		}
 		AutomationPause();
 		_emu->Reset();
+		_emu->GetRewindManager()->InitHistory();
 		_automationState->Invalidate();
 		AutomationPause();
 	}
@@ -1556,6 +1557,7 @@ extern "C"
 			loaded = _emu->GetSaveStateManager()->LoadState(stream);
 		}
 		if(loaded) {
+			_emu->GetRewindManager()->InitHistory();
 			_automationState->Invalidate();
 			_emu->GetVideoDecoder()->WaitForAsyncFrameDecode();
 		}
@@ -1581,6 +1583,7 @@ extern "C"
 
 		bool loaded = _emu->GetSaveStateManager()->LoadState(string(filepath), false);
 		if(loaded) {
+			_emu->GetRewindManager()->InitHistory();
 			_automationState->Invalidate();
 			_emu->GetVideoDecoder()->WaitForAsyncFrameDecode();
 		}
@@ -1945,9 +1948,18 @@ extern "C"
 			case 5: stepType = StepType::PpuFrame; break;
 			case 6: stepType = StepType::RunToNmi; break;
 			case 7: stepType = StepType::RunToIrq; break;
-			case 8: stepType = StepType::StepBack; stepCount = (int32_t)StepBackType::Instruction; break;
-			case 9: stepType = StepType::StepBack; stepCount = (int32_t)StepBackType::Scanline; break;
-			case 10: stepType = StepType::StepBack; stepCount = (int32_t)StepBackType::Frame; break;
+			case 8:
+				stepType = StepType::StepBack;
+				stepCount = (int32_t)StepBackType::Instruction;
+				break;
+			case 9:
+				stepType = StepType::StepBack;
+				stepCount = (int32_t)StepBackType::Scanline;
+				break;
+			case 10:
+				stepType = StepType::StepBack;
+				stepCount = (int32_t)StepBackType::Frame;
+				break;
 			default: stepType = StepType::Step; break;
 		}
 
