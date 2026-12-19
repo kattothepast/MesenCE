@@ -3,10 +3,11 @@ name: Build MCP
 on:
   push:
     branches:
-      - '**'
+      - master
     tags:
       - 'mcp-v*'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 env:
@@ -108,8 +109,7 @@ jobs:
         run: |
           sudo apt-get update -qy
           # Compilers are already installed on GitHub's runners; default `make core` uses clang.
-          # SDL2 is dynamically loaded at runtime and documented as a Linux build dependency.
-          sudo apt-get install -qy clang libsdl2-dev
+          sudo apt-get install -qy clang
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -218,7 +218,7 @@ jobs:
         if: matrix.os == 'linux'
         run: |
           sudo apt-get update -qy
-          sudo apt-get install -qy clang libsdl2-dev zip
+          sudo apt-get install -qy clang zip
 
       - name: Build Windows native core
         if: matrix.os == 'windows'

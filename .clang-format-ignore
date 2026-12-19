@@ -1,10 +1,5 @@
-Windows/DirectXTK/*
 Lua/*
 SevenZip/*
-Linux/libevdev/*
-Linux/include/glad/*
-Linux/include/*
-MacOS/*
 Utilities/HQX/*
 Utilities/KreedSaiEagle/*
 Utilities/NTSC/*
@@ -22,6 +17,3 @@ Utilities/kissfft.h
 Utilities/miniz.*
 Utilities/spng.*
 Utilities/sha1.*
-
-
-

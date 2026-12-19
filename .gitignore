@@ -189,4 +189,3 @@ packages/*
 !Libretro/hakchi/bin
 
 TestHelper/*
-UI/Dependencies.zip

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <!-- SDK 10 is not installed (dotnet version 9.0.318). UI targets net10.0; host uses the highest installed SDK. -->
+    <!-- Host targets net9.0 to match the installed SDK used by AutomationHost CI. -->
     <TargetFramework>net9.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>

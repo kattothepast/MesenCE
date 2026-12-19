@@ -3,6 +3,7 @@
 #include "Core/Shared/EmuSettings.h"
 #include "Core/Shared/Video/VideoDecoder.h"
 #include "Core/Shared/Video/VideoRenderer.h"
+#include "Core/Shared/Interfaces/IRenderingDevice.h"
 #include "Core/Shared/SystemActionManager.h"
 #include "Core/Shared/MessageManager.h"
 #include "Core/Shared/SaveStateManager.h"
@@ -12,37 +13,17 @@
 #include "Core/Shared/TimingInfo.h"
 #include "Core/Shared/CheatManager.h"
 #include "Core/Shared/DebuggerRequest.h"
+#include "Core/Shared/Interfaces/IKeyManager.h"
+#include "Core/Shared/Interfaces/IMouseManager.h"
 #include "Core/Netplay/GameClient.h"
 #include "Utilities/ArchiveReader.h"
 #include "Utilities/FolderUtilities.h"
 #include "Utilities/StringUtilities.h"
 #include "InteropNotificationListeners.h"
 
-#ifdef _WIN32
-	#include "Windows/Renderer.h"
-	#include "Windows/SoundManager.h"
-	#include "Windows/WindowsKeyManager.h"
-	#include "Windows/WindowsMouseManager.h"
-#elif __APPLE__
-	#include "Sdl/SdlSoundManager.h"
-	#include "MacOS/MacOSKeyManager.h"
-	#include "MacOS/MacOSMouseManager.h"
-#else
-	#include "Linux/LinuxOglRenderer.h"
-	#include "Sdl/SdlSoundManager.h"
-	#include "Linux/LinuxKeyManager.h"
-	#include "Linux/LinuxMouseManager.h"
-#endif
-
-#include "Shared/Video/SoftwareRenderer.h"
-
 unique_ptr<IKeyManager> _keyManager;
 unique_ptr<IMouseManager> _mouseManager;
 unique_ptr<Emulator> _emu(new Emulator());
-bool _softwareRenderer = false;
-
-static void* _windowHandle = nullptr;
-static void* _viewerHandle = nullptr;
 
 static constexpr const char* _buildDateTime = __DATE__ ", " __TIME__;
 
@@ -58,30 +39,6 @@ struct InteropRomInfo
 	CpuType CpuTypes[5];
 	uint32_t CpuTypeCount;
 };
-
-IRenderingDevice* InitRenderer()
-{
-	if(_softwareRenderer) {
-		return new SoftwareRenderer(_emu.get());
-	} else {
-#ifdef _WIN32
-		return new Renderer(_emu.get(), (HWND)_viewerHandle);
-#elif __APPLE__
-		return new SoftwareRenderer(_emu.get());
-#else
-		return new LinuxOglRenderer(_emu.get(), _viewerHandle);
-#endif
-	}
-}
-
-IAudioDevice* InitSoundManager()
-{
-#ifdef _WIN32
-	return SoundManager::Create(_emu.get(), (HWND)_windowHandle);
-#else
-	return SdlSoundManager::Create(_emu.get());
-#endif
-}
 
 extern "C"
 {
@@ -108,30 +65,15 @@ extern "C"
 
 	DllExport void __stdcall InitializeEmu(const char* homeFolder, void* windowHandle, void* viewerHandle, bool softwareRenderer, bool noAudio, bool noVideo, bool noInput)
 	{
+		(void)windowHandle;
+		(void)viewerHandle;
+		(void)softwareRenderer;
+		(void)noAudio;
+		(void)noVideo;
+		(void)noInput;
+
+		// Headless init: home folder only. Screenshots and frame hashes use VideoDecoder.
 		FolderUtilities::SetHomeFolder(homeFolder);
-
-		if(windowHandle != nullptr && viewerHandle != nullptr) {
-			_windowHandle = windowHandle;
-			_viewerHandle = viewerHandle;
-			_softwareRenderer = softwareRenderer;
-
-			_emu->SetAudioVideoInitCallback(noVideo ? nullptr : InitSoundManager, noAudio ? nullptr : InitRenderer);
-
-			if(!noInput) {
-#ifdef _WIN32
-				_keyManager.reset(new WindowsKeyManager(_emu.get(), (HWND)_windowHandle));
-				_mouseManager.reset(new WindowsMouseManager());
-#elif __APPLE__
-				_keyManager.reset(new MacOSKeyManager(_emu.get()));
-				_mouseManager.reset(new MacOSMouseManager());
-#else
-				_keyManager.reset(new LinuxKeyManager(_emu.get()));
-				_mouseManager.reset(new LinuxMouseManager(_windowHandle));
-#endif
-
-				KeyManager::RegisterKeyManager(_keyManager.get());
-			}
-		}
 	}
 
 	DllExport void __stdcall SetFullscreenMode(FullscreenSettings settings)
@@ -247,6 +189,7 @@ extern "C"
 		}
 
 		_keyManager.reset();
+		_mouseManager.reset();
 		_emu.reset();
 	}
 

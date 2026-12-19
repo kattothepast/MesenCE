@@ -1,37 +1,18 @@
+# Compiling MesenCE
+
+This repository builds a headless native core (`MesenCore`), the AutomationHost process, and the MCP sidecar.
+
 ## Windows
 
-1) Open the solution in Visual Studio (2022 or 2026)
-2) Compile as `Release`/`x64`
-3) Set the startup project to the `UI` project and run
+Requires Visual Studio 2022 or 2026 with the C++ toolchain, and the [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0).
 
-## Linux
-
-To build under Linux you need a version of Clang or GCC that supports C++17.  
-
-Additionally, SDL2 and the [.NET 10 SDK](https://learn.microsoft.com/en-us/dotnet/core/install/linux) must also be installed.
-
-Once SDL2 and the .NET 10 SDK are installed, run `make` to compile with Clang.  
-To compile with GCC instead, use `USE_GCC=true make`.  
-**Note:** Mesen usually runs faster when built with Clang instead of GCC.
-
-
-## macOS
-
-To build macOS, install SDL2 (i.e via Homebrew) and the [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0).  
-
-Once SDL2 and the .NET 10 SDK are installed, run `make`.
-
-## AutomationHost and MCP sidecar
-
-The headless host currently targets **net9.0**. The GUI still uses the .NET SDK listed above.
-
-### Windows
-
-1. Build InteropDLL with MSBuild as `Release` / `x64`:
+1. Build InteropDLL as `Release` / `x64`:
 
 ```bat
-msbuild InteropDLL\InteropDLL.vcxproj /p:Configuration=Release /p:Platform=x64
+msbuild Mesen.sln /p:Configuration=Release /p:Platform=x64 /t:InteropDLL
 ```
+
+This produces `bin\win-x64\Release\MesenCore.dll`.
 
 2. Build the host:
 
@@ -39,9 +20,11 @@ msbuild InteropDLL\InteropDLL.vcxproj /p:Configuration=Release /p:Platform=x64
 dotnet build AutomationHost/AutomationHost.csproj -c Release
 ```
 
-The host binary is `AutomationHost/bin/Release/net9.0/AutomationHost.exe`. Native core is `MesenCore.dll`.
+The host binary is `AutomationHost/bin/Release/net9.0/AutomationHost.exe`. The native core is copied next to the host when `MesenCore.dll` is present.
 
-### Linux
+## Linux
+
+Requires Clang or GCC with C++17 support, and the [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0).
 
 1. Build the native core:
 
@@ -49,7 +32,7 @@ The host binary is `AutomationHost/bin/Release/net9.0/AutomationHost.exe`. Nativ
 make core
 ```
 
-This produces `MesenCore.so` (typically under `InteropDLL/obj.linux-x64/`).
+This produces `MesenCore.so` (typically under `InteropDLL/obj.linux-x64/`). Clang usually produces faster code than GCC (`USE_GCC=true make core`).
 
 2. Build the host:
 
@@ -59,7 +42,7 @@ dotnet build AutomationHost/AutomationHost.csproj -c Release
 
 The host binary is `AutomationHost/bin/Release/net9.0/AutomationHost`. Set `MESEN_CORE_PATH` to `MesenCore.so` when the host cannot load the library from its output directory.
 
-### Sidecar
+## Sidecar
 
 ```bash
 cd mcp && npm install && npm run build && npm test

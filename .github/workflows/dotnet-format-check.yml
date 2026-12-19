@@ -7,6 +7,7 @@ on:
   pull_request:
     branches:
       - '*'
+    types: [opened, synchronize, reopened, ready_for_review]
 
 jobs:
   dotnet-format:
@@ -17,8 +18,12 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v5
       with:
-        dotnet-version: 10.0.x
+        dotnet-version: 9.0.x
     - name: Restore dependencies
-      run: dotnet restore
+      run: |
+        dotnet restore AutomationHost/AutomationHost.csproj
+        dotnet restore AutomationHost.Tests/AutomationHost.Tests.csproj
     - name: Format
-      run: dotnet format --verify-no-changes --verbosity diagnostic
+      run: |
+        dotnet format AutomationHost/AutomationHost.csproj --verify-no-changes --verbosity diagnostic
+        dotnet format AutomationHost.Tests/AutomationHost.Tests.csproj --verify-no-changes --verbosity diagnostic
