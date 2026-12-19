@@ -10,6 +10,10 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
@@ -30,13 +34,86 @@ jobs:
         with:
           msbuild-architecture: x64
 
+      - name: Identify MSVC toolchain
+        id: msvc
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (!(Test-Path $vswhere)) { throw "vswhere.exe not found at $vswhere" }
+          $vsVersion = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion
+          $cl = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\cl.exe' |
+            Select-Object -First 1
+          $toolset = if ($cl) { Split-Path (Split-Path (Split-Path (Split-Path $cl))) -Leaf } else { 'unknown' }
+          $raw = "vs$vsVersion-msvc$toolset-$($env:ImageOS)-$($env:ImageVersion)-windows-2025-vs2026"
+          $id = ($raw -replace '[^A-Za-z0-9._-]', '-')
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "id=$id"
+          Write-Host "MSVC cache identity: $id"
+
+      - name: Normalize native source timestamps
+        shell: pwsh
+        run: |
+          # MSVC incremental builds are timestamp-based. Stamp each tracked native
+          # input with its last commit time so restored obj/IPDB files stay newer
+          # than unchanged sources after a fresh checkout.
+          $nativeRoots = @('Core/', 'InteropDLL/', 'Lua/', 'SevenZip/', 'Utilities/', 'PGOHelper/')
+          $latest = @{}
+          $commitTime = $null
+          git -c core.quotepath=false log --format='%ct' --name-only --first-parent --diff-merges=first-parent --diff-filter=ACDMRTUXB -- Core InteropDLL Lua SevenZip Utilities PGOHelper Mesen.sln |
+            ForEach-Object {
+              $line = $_
+              if ($line -match '^\d+$') { $commitTime = [int64]$line; return }
+              if ([string]::IsNullOrWhiteSpace($line) -or $null -eq $commitTime) { return }
+              $normalized = $line -replace '\\', '/'
+              $isNative = $normalized -eq 'Mesen.sln' -or ($nativeRoots | Where-Object { $normalized.StartsWith($_) })
+              if ($isNative -and -not $latest.ContainsKey($normalized)) {
+                $latest[$normalized] = $commitTime
+              }
+            }
+          foreach ($path in $latest.Keys) {
+            $fullPath = Join-Path $PWD $path
+            if (Test-Path -LiteralPath $fullPath -PathType Leaf) {
+              $stamp = [DateTimeOffset]::FromUnixTimeSeconds($latest[$path]).UtcDateTime
+              [System.IO.File]::SetLastWriteTimeUtc($fullPath, $stamp)
+            }
+          }
+
+      - name: Restore MSVC intermediates
+        id: msvc-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            Core/obj/x64/Release
+            InteropDLL/obj/x64/Release
+            Lua/obj/x64/Release
+            SevenZip/obj/x64/Release
+            Utilities/obj/x64/Release
+            bin/win-x64/Release/*.lib
+          key: msvc-interop-${{ runner.os }}-x64-Release-${{ steps.msvc.outputs.id }}-${{ hashFiles('Mesen.sln', 'Core/**', 'InteropDLL/**', 'Lua/**', 'SevenZip/**', 'Utilities/**') }}
+          restore-keys: |
+            msvc-interop-${{ runner.os }}-x64-Release-${{ steps.msvc.outputs.id }}-
+            msvc-pgohelper-${{ runner.os }}-x64-Release-${{ steps.msvc.outputs.id }}-
+
       - name: Install .NET Core
         uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 9.0.x
 
       - name: Build InteropDLL
-        run: msbuild Mesen.sln -nologo -m -p:Configuration=Release -p:Platform=x64 -t:Clean,InteropDLL
+        id: build-interop
+        run: msbuild Mesen.sln -nologo -m -p:Configuration=Release -p:Platform=x64 -t:InteropDLL
+
+      - name: Save MSVC intermediates
+        if: steps.build-interop.outcome == 'success' && steps.msvc-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            Core/obj/x64/Release
+            InteropDLL/obj/x64/Release
+            Lua/obj/x64/Release
+            SevenZip/obj/x64/Release
+            Utilities/obj/x64/Release
+            bin/win-x64/Release/*.lib
+          key: ${{ steps.msvc-cache.outputs.cache-primary-key }}
 
       - name: Build AutomationHost
         run: dotnet build AutomationHost/AutomationHost.csproj -c Release
@@ -90,6 +167,14 @@ jobs:
             AutomationHost/bin/Release/net9.0/MesenCore.dll
             bin/win-x64/Release/MesenCore.dll
 
+      - name: Upload Windows native library
+        uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request'
+        with:
+          name: mesen-core-windows
+          path: bin/win-x64/Release/MesenCore.dll
+          if-no-files-found: error
+
   linux:
     name: Linux CI
     runs-on: ubuntu-22.04
@@ -97,8 +182,6 @@ jobs:
     steps:
       - name: Checkout repo
         uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
 
       - name: Install .NET Core
         uses: actions/setup-dotnet@v5
@@ -109,7 +192,12 @@ jobs:
         run: |
           sudo apt-get update -qy
           # Compilers are already installed on GitHub's runners; default `make core` uses clang.
-          sudo apt-get install -qy clang
+          sudo apt-get install -qy clang ccache
+
+      - name: Setup ccache
+        uses: ./.github/actions/setup-ccache-action
+        with:
+          compiler: clang
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -168,6 +256,14 @@ jobs:
             AutomationHost/bin/Release/net9.0/MesenCore.so
             InteropDLL/obj.linux-x64/MesenCore.so
 
+      - name: Upload Linux native library
+        uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request'
+        with:
+          name: mesen-core-linux
+          path: InteropDLL/obj.linux-x64/MesenCore.so
+          if-no-files-found: error
+
   release:
     name: Release ${{ matrix.os }}
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/mcp-v')
@@ -193,11 +289,44 @@ jobs:
     steps:
       - name: Checkout repo
         uses: actions/checkout@v6
+
+      - name: Download Windows native library
+        id: download-windows-core
+        if: matrix.os == 'windows'
+        continue-on-error: true
+        uses: actions/download-artifact@v7
         with:
-          fetch-depth: 0
+          name: mesen-core-windows
+          path: bin/win-x64/Release
+
+      - name: Download Linux native library
+        id: download-linux-core
+        if: matrix.os == 'linux'
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          name: mesen-core-linux
+          path: InteropDLL/obj.linux-x64
+
+      - name: Check reused native library
+        id: native-core
+        shell: bash
+        run: |
+          if [ '${{ matrix.os }}' = 'windows' ]; then
+            core='bin/win-x64/Release/MesenCore.dll'
+          else
+            core='InteropDLL/obj.linux-x64/MesenCore.so'
+          fi
+          if [ -f "$core" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "Reusing CI native library at $core"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "CI native library missing at $core; a clean rebuild will run"
+          fi
 
       - name: Setup MSBuild.exe
-        if: matrix.os == 'windows'
+        if: matrix.os == 'windows' && steps.native-core.outputs.ready != 'true'
         uses: microsoft/setup-msbuild@v3
         with:
           msbuild-architecture: x64
@@ -214,19 +343,34 @@ jobs:
           cache: npm
           cache-dependency-path: mcp/package-lock.json
 
-      - name: Install Linux dependencies
+      - name: Install Linux zip dependency
         if: matrix.os == 'linux'
         run: |
           sudo apt-get update -qy
-          sudo apt-get install -qy clang zip
+          sudo apt-get install -qy zip
 
-      - name: Build Windows native core
-        if: matrix.os == 'windows'
+      - name: Install Linux rebuild dependencies
+        if: matrix.os == 'linux' && steps.native-core.outputs.ready != 'true'
+        run: |
+          sudo apt-get update -qy
+          sudo apt-get install -qy clang
+
+      - name: Rebuild Windows native core
+        if: matrix.os == 'windows' && steps.native-core.outputs.ready != 'true'
         run: msbuild Mesen.sln -nologo -m -p:Configuration=Release -p:Platform=x64 -t:Clean,InteropDLL
 
-      - name: Build Linux native core
-        if: matrix.os == 'linux'
+      - name: Rebuild Linux native core
+        if: matrix.os == 'linux' && steps.native-core.outputs.ready != 'true'
         run: make -j$(nproc) core
+
+      - name: Verify native library
+        shell: bash
+        run: |
+          if [ '${{ matrix.os }}' = 'windows' ]; then
+            test -f 'bin/win-x64/Release/MesenCore.dll'
+          else
+            test -f 'InteropDLL/obj.linux-x64/MesenCore.so'
+          fi
 
       - name: Publish self-contained host
         run: dotnet publish AutomationHost/AutomationHost.csproj -c Release -r ${{ matrix.rid }} --self-contained true
@@ -300,8 +444,6 @@ jobs:
     steps:
       - name: Checkout repo
         uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
 
       - name: Download Windows zip
         uses: actions/download-artifact@v7

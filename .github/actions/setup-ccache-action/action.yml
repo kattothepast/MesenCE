@@ -1,24 +1,33 @@
 name: 'Setup CCache'
+description: 'Install ccache on PATH and restore a compiler cache for later Linux builds.'
 inputs:
-  ccache-path:  # id of input
-    required: true
+  ccache-path:
+    description: 'Directory that contains ccache compiler wrappers'
+    required: false
     default: '/usr/lib/ccache'
+  compiler:
+    description: 'Compiler identity included in the cache key'
+    required: false
+    default: 'clang'
 runs:
   using: "composite"
   steps:
       - name: Setup CCache
         shell: bash
         run: |
-          eval $(printf 'PATH=${{ inputs.ccache-path }}:%s\n' "$PATH" | tee -a "$GITHUB_ENV")
+          echo "${{ inputs.ccache-path }}" >> "$GITHUB_PATH"
+          mkdir -p "${RUNNER_TEMP}/ccache"
           cat <<EOF >>"$GITHUB_ENV"
-          CCACHE_MAXSIZE=500M
-          CCACHE_DIR=$HOME/.cache/ccache
-          CCACHE_BASEDIR=$PWD
+          CCACHE_MAXSIZE=2G
+          CCACHE_DIR=${RUNNER_TEMP}/ccache
+          CCACHE_BASEDIR=${GITHUB_WORKSPACE}
+          CCACHE_COMPILERCHECK=content
           EOF
       - name: Cache compilation
         uses: actions/cache@v5
         with:
-          path: ${{ env.CCACHE_DIR }}
-          key: ccache-${{ matrix.compiler }}-${{ matrix.platform.os }}
+          path: ${{ runner.temp }}/ccache
+          key: ccache-${{ inputs.compiler }}-${{ runner.os }}-${{ runner.arch }}-${{ env.ImageOS }}-${{ env.ImageVersion }}-${{ github.sha }}
           restore-keys: |
-            ccache-${{ matrix.compiler }}
+            ccache-${{ inputs.compiler }}-${{ runner.os }}-${{ runner.arch }}-${{ env.ImageOS }}-${{ env.ImageVersion }}-
+            ccache-${{ inputs.compiler }}-${{ runner.os }}-${{ runner.arch }}-
