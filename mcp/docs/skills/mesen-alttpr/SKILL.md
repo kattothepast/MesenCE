@@ -47,8 +47,10 @@ Do not loop `mesen_press_buttons` + `mesen_frame_advance`. Bundle input, wait, a
 
 ## 5. Plugin warps
 
+**Boot prerequisite:** `load_preset` / interactive warps need the game **past title** (file-select → continue, or already in-game). Do **not** call them from cold attract (`module=20`); verify will fail. Advance past the title screen first (e.g. `mesen_run` / held input), then warp.
+
 1. Ensure sidecar started with plugin: `MESEN_MCP_PLUGIN_PATH=/path/to/alttp-baserom/mcp-plugin`.
 2. `tools/list` should include `load_preset`, `set_link_state`, `set_inventory`.
-3. Example: `{ "name": "load_preset", "arguments": { "name": "courtyard" } }` → expect `ok`, `module: 7`, `room_or_ow: 85`.
+3. Confirm past title (not attract / `module=20`), then example: `{ "name": "load_preset", "arguments": { "name": "courtyard" } }` → expect `ok`, `module: 7`, `room_or_ow: 85`.
 4. Inventory: `{ "name": "set_inventory", "arguments": { "sword": 2, "bow": 2 } }`.
 5. On `unknown_preset`, use returned `known_presets`. On shuffle seeds, do not pass `require_shuffle_remap: true` in v1.

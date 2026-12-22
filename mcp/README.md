@@ -90,6 +90,8 @@ export MESEN_MCP_PLUGIN_PATH=/path/to/alttp-baserom/mcp-plugin
 
 That manifest registers `load_preset`, `set_link_state`, and `set_inventory` (vanilla-stable IDs; see the package README). Interactive MCP sessions should use those tools rather than only seed-suite `nav.py`. Agent skill: `docs/skills/mesen-alttpr/SKILL.md`.
 
+`load_preset` / interactive warps need the ROM **past title** (file-select → continue, or already in-game). Cold attract (`module=20`) will fail post-load verify — advance past the title screen first.
+
 ## License
 
 The MCP sidecar TypeScript is MIT. MesenCE itself remains GPL-3.0.
