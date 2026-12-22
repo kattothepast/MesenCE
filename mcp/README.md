@@ -69,7 +69,7 @@ like a hung `frame_advance` or MCP call.
 
 ## Tools
 
-Names are `mesen_*` only. Memory domains are Mesen names such as `snesWorkRam`. Input uses 0-based `port` and lowercase button names from `mesen_get_info.buttons`. `mesen_run`, `mesen_wait_for`, and `mesen_play_input_sequence` release held input when the call ends. `mesen_press_buttons` remains a one-frame poke. Host `set_input` stays sticky.
+Built-in tools are `mesen_*` only. When a plugin is loaded via `MESEN_MCP_PLUGIN_PATH` or `--plugin <dir>`, its tool names come from the manifest (for example `load_preset`) and may omit the `mesen_` prefix. Memory domains are Mesen names such as `snesWorkRam`. Input uses 0-based `port` and lowercase button names from `mesen_get_info.buttons`. `mesen_run`, `mesen_wait_for`, and `mesen_play_input_sequence` release held input when the call ends. `mesen_press_buttons` remains a one-frame poke. Host `set_input` stays sticky.
 
 Every tool returns `structuredContent` JSON plus one short text summary. An image block is included only when a screenshot was requested.
 
@@ -77,7 +77,7 @@ Every tool returns `structuredContent` JSON plus one short text summary. An imag
 
 See `docs/HOST_CONTRACT.md` for the tool surface, workflows (`mesen_inspect`, `mesen_run`), debugger dumps (`mesen_events`, `mesen_ppu_view`, `mesen_assemble`, `mesen_cheats`, `mesen_profiler`), and remaining unsupported slices.
 
-Layouts load from `MESEN_LAYOUTS`. Symbols load from `MESEN_SYMBOLS` or `mesen_symbols`. Agent notes: `AGENTS.md`.
+Layouts load from `MESEN_LAYOUTS`. Symbols load from `MESEN_SYMBOLS` or `mesen_symbols`. Plugins load from `MESEN_MCP_PLUGIN_PATH` or `--plugin <dir>` (directory with `plugin.json`). Agent notes: `AGENTS.md`.
 
 ## License
 

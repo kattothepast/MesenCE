@@ -99,14 +99,15 @@ const HANDLERS = [
   handlePpuTool,
 ];
 
-export function listTools(): Tool[] {
-  return BASE_TOOLS;
+export function listTools(opts: ToolOptions = {}): Tool[] {
+  const pluginTools = opts.plugin?.tools ?? [];
+  return [...BASE_TOOLS, ...pluginTools];
 }
 
 export const MESEN_TOOL_NAMES = TOOL_FAMILIES.map((f) => `mesen_${f}`);
 
 export function registerTools(server: Server, bh: EmulatorClient, opts: ToolOptions = {}): void {
-  server.setRequestHandler("tools/list", async () => ({ tools: listTools() }));
+  server.setRequestHandler("tools/list", async () => ({ tools: listTools(opts) }));
 
   server.setRequestHandler("tools/call", async (req) => {
     const { name, arguments: args = {} } = req.params;
@@ -157,16 +158,24 @@ async function handleToolCallUnlocked(
   bh: EmulatorClient,
   opts: ToolOptions = {},
 ): Promise<ToolResult> {
-  if (!name.startsWith("mesen_")) {
-    throw new Error(`Unknown tool: ${name}`);
-  }
-  const family = name.slice("mesen_".length);
   const ctx: ToolContext = {
     bh,
     opts,
     layoutsDir: opts.layoutsDir ?? getLayoutsDir(),
     symbols: opts.symbols ?? defaultSymbols,
   };
+
+  if (opts.plugin) {
+    const pluginTool = opts.plugin.tools.find((t) => t.name === name);
+    if (pluginTool) {
+      return opts.plugin.call(name, p, ctx);
+    }
+  }
+
+  if (!name.startsWith("mesen_")) {
+    throw new Error(`Unknown tool: ${name}`);
+  }
+  const family = name.slice("mesen_".length);
   for (const handler of HANDLERS) {
     const result = await handler(family, p, ctx);
     if (result !== null) return result;

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { listTools, MESEN_TOOL_NAMES, TOOL_FAMILIES } from "../dist/tools.js";
 
+// Base case (no plugin): exact MESEN_TOOL_NAMES. Plugin-augmented lists are in plugin-register.test.mjs.
 test("tools/list exposes only mesen_ names", () => {
   const tools = listTools();
   const names = tools.map((t) => t.name);
