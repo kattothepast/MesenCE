@@ -79,6 +79,17 @@ See `docs/HOST_CONTRACT.md` for the tool surface, workflows (`mesen_inspect`, `m
 
 Layouts load from `MESEN_LAYOUTS`. Symbols load from `MESEN_SYMBOLS` or `mesen_symbols`. Plugins load from `MESEN_MCP_PLUGIN_PATH` or `--plugin <dir>` (directory with `plugin.json`). Agent notes: `AGENTS.md`.
 
+### ALTTP / baserom link-state plugin
+
+For A Link to the Past warps and inventory setup, point the plugin path at the festive baserom package:
+
+```bash
+export MESEN_MCP_PLUGIN_PATH=/path/to/alttp-baserom/mcp-plugin
+# or: npm start -- --plugin /path/to/alttp-baserom/mcp-plugin
+```
+
+That manifest registers `load_preset`, `set_link_state`, and `set_inventory` (vanilla-stable IDs; see the package README). Interactive MCP sessions should use those tools rather than only seed-suite `nav.py`. Agent skill: `docs/skills/mesen-alttpr/SKILL.md`.
+
 ## License
 
 The MCP sidecar TypeScript is MIT. MesenCE itself remains GPL-3.0.
