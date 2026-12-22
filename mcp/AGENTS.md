@@ -4,7 +4,7 @@ This sidecar is game-agnostic. Drive MesenCE through `AutomationHost`; keep layo
 
 ## Names and payloads
 
-- Tool names are `mesen_*` only.
+- Built-in tools are `mesen_*`. When a plugin is loaded, its tool names come from the manifest (e.g. `load_preset`).
 - Every tool returns `structuredContent` JSON plus one short text summary. An image block is included only when a screenshot or preview was requested.
 - Memory domains are Mesen names such as `snesWorkRam`.
 - Timing uses `master_clock` (and `master_clock_rate` from `mesen_get_info`).
@@ -39,6 +39,7 @@ stdio remains the default transport when HTTP is not enabled.
 | `MESEN_SYMBOLS` | Symbol file loaded at sidecar start |
 | `MESEN_CORE_PATH` | Path to `MesenCore.dll` or `MesenCore.so` |
 | `MESEN_TEST_ROM` | Optional ROM path for live host tests |
+| `MESEN_MCP_PLUGIN_PATH` | Directory containing `plugin.json`; registers plugin tools (may omit `mesen_` prefix) |
 
 ## Unsupported slices
 

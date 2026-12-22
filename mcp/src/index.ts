@@ -4,6 +4,8 @@ import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { HostClient } from "./host.js";
 import { startHttpMcpServer, type HttpMcpServerHandle } from "./http-server.js";
 import { MesenLauncher } from "./launcher.js";
+import { resolvePluginDir } from "./plugin/config.js";
+import { tryLoadPlugin, PluginManifestError } from "./plugin/register.js";
 import { defaultSymbols } from "./symbols.js";
 import { registerTools } from "./tools.js";
 
@@ -84,9 +86,26 @@ async function main() {
     }
   }
 
+  const pluginDir = resolvePluginDir(process.env, argv);
+  let plugin = undefined as ReturnType<typeof tryLoadPlugin> | undefined;
+  try {
+    plugin = tryLoadPlugin(pluginDir) ?? undefined;
+    if (pluginDir && !plugin) {
+      process.stderr.write(`[mcp-mesen] warning: plugin path set but plugin.json missing: ${pluginDir}\n`);
+    } else if (plugin) {
+      process.stderr.write(`[mcp-mesen] loaded plugin ${plugin.manifest.id}@${plugin.manifest.version} from ${plugin.dir}\n`);
+    }
+  } catch (err) {
+    if (err instanceof PluginManifestError) {
+      process.stderr.write(`[mcp-mesen] FATAL: invalid plugin at ${pluginDir}: ${err.message}\n`);
+      process.exit(1);
+    }
+    throw err;
+  }
+
   const bh = new HostClient();
   const launcher = new MesenLauncher(bh);
-  const toolOpts = { launcher };
+  const toolOpts = { launcher, plugin };
 
   let httpServer: HttpMcpServerHandle | null = null;
   let shuttingDown = false;

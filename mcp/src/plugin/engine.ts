@@ -1,0 +1,381 @@
+import fs from "node:fs";
+import path from "node:path";
+import { errResult, okStructured, type ToolResult } from "../tools/shared.js";
+import type { HandlerKind, PluginManifest, WriteStep } from "./types.js";
+import type { PluginHostIo } from "./host-io.js";
+
+export interface InventoryField {
+  domain: string;
+  address: number;
+  width: "u8" | "u16le";
+}
+
+export interface EngineRecipes {
+  preloadClears: WriteStep[];
+  inventoryFields: Record<string, InventoryField>;
+}
+
+export interface DispatchArgs {
+  kind: HandlerKind;
+  toolArgs: Record<string, unknown>;
+  pluginDir: string;
+  manifest: PluginManifest;
+  host: PluginHostIo;
+  recipes: EngineRecipes;
+}
+
+interface PresetJson {
+  area: "uw" | "ow";
+  room_id?: number;
+  overworld_area?: number;
+  x: number;
+  y: number;
+  camera_h: number;
+  camera_v: number;
+  direction: number;
+  equipped_item: number;
+  entrance?: number;
+  layout_floor?: number;
+  door_peg_layer?: number;
+  dead_sprites?: number;
+  scroll_x?: number;
+  scroll_y?: number;
+  tilemap?: number;
+  sram?: Record<string, number>;
+  verify: { module: number; room_or_ow: number };
+}
+
+function symNumber(symbols: Record<string, unknown>, key: string): number | null {
+  const v = symbols[key];
+  if (v === null || v === undefined) return null;
+  if (typeof v !== "number" || !Number.isInteger(v)) return null;
+  return v;
+}
+
+function loadPresetIndex(pluginDir: string, presetsRel: string): Record<string, string> {
+  const file = path.join(pluginDir, presetsRel);
+  const raw = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, string>;
+  return raw;
+}
+
+function loadPresetFile(pluginDir: string, rel: string): PresetJson {
+  return JSON.parse(fs.readFileSync(path.join(pluginDir, "presets", rel), "utf8")) as PresetJson;
+}
+
+async function applyWrites(host: PluginHostIo, steps: WriteStep[]): Promise<void> {
+  for (const step of steps) {
+    if (step.width === "u8") await host.writeU8(step.address, step.value ?? 0, step.domain);
+    else if (step.width === "u16le") await host.writeU16le(step.address, step.value ?? 0, step.domain);
+    else await host.writeBytes(step.address, step.data ?? [], step.domain);
+  }
+}
+
+async function pokeLinkCommon(host: PluginHostIo, p: PresetJson): Promise<void> {
+  await host.writeU16le(0x22, p.x);
+  await host.writeU16le(0x20, p.y);
+  await host.writeU16le(0xe0, p.camera_h);
+  await host.writeU16le(0x120, p.camera_h);
+  await host.writeU16le(0xe2, p.camera_h);
+  await host.writeU16le(0x11e, p.camera_h);
+  await host.writeU16le(0xe6, p.camera_v);
+  await host.writeU16le(0x124, p.camera_v);
+  await host.writeU16le(0xe8, p.camera_v);
+  await host.writeU16le(0x122, p.camera_v);
+  await host.writeU8(0x303, p.equipped_item);
+  await host.writeU8(0x2f, p.direction);
+}
+
+async function pokeUw(host: PluginHostIo, p: PresetJson): Promise<void> {
+  const room = p.room_id ?? 0;
+  await host.writeU16le(0xa0, room);
+  await host.writeU16le(0x48e, room);
+  await host.writeU8(0x10e, p.entrance ?? 0);
+  await host.writeU8(0x1b, 1);
+  const lf = p.layout_floor ?? 0;
+  // quadrants + floor packing matches lttphack LoadPresetUnderworldData bit unpack;
+  // full bit unpack is applied by freerom helper when present. Host writes raw layout_floor
+  // to $A4 low nibble path via helper mailbox; also stash at SCRAP for trampoline recipes.
+  await host.writeU8(0xa4, lf & 0x0f);
+  const dpl = p.door_peg_layer ?? 0;
+  await host.writeU8(0x6c, dpl & 0x03);
+  await host.writeU8(0xee, (dpl >> 2) & 0x01);
+  await host.writeU8(0x476, (dpl >> 3) & 0x01);
+}
+
+async function pokeOw(host: PluginHostIo, p: PresetJson): Promise<void> {
+  const area = p.overworld_area ?? p.room_id ?? 0;
+  await host.writeU8(0x8a, area & 0xff);
+  await host.writeU16le(0x40a, area);
+  await host.writeU8(0x1b, 0);
+  if (p.scroll_x !== undefined) {
+    await host.writeU16le(0x61c, p.scroll_x);
+    await host.writeU16le(0x61e, (p.scroll_x - 2) & 0xffff);
+  }
+  if (p.scroll_y !== undefined) {
+    await host.writeU16le(0x618, p.scroll_y);
+    await host.writeU16le(0x61a, (p.scroll_y - 2) & 0xffff);
+  }
+  if (p.tilemap !== undefined) await host.writeU16le(0x84, p.tilemap);
+}
+
+function trampolineCode(area: "uw" | "ow", symbols: Record<string, unknown>): string {
+  // FastROM long JSLs remapped from JP1.0 $02D854/$028157 (UW) per lttphack PresetLoadArea_UW.
+  // OW chain uses symbols.ow_load_* when provided; otherwise assemble a minimal RTL stub that
+  // still exercises assemble+setPc for unit tests — live smoke (Task 5) requires full symbols.
+  if (area === "uw") {
+    const a = symNumber(symbols, "uw_load") ?? 0x82d854;
+    const b = symNumber(symbols, "uw_rebuild") ?? 0x828157;
+    return `
+sep #$30
+lda #$00
+pha
+plb
+jsl $${a.toString(16).padStart(6, "0")}
+jsl $${b.toString(16).padStart(6, "0")}
+lda #$07
+sta $10
+stz $11
+rtl
+`.trim();
+  }
+  const ow = symNumber(symbols, "ow_load") ?? 0x82ea30;
+  return `
+sep #$30
+stz $1b
+jsl $${ow.toString(16).padStart(6, "0")}
+lda #$09
+sta $10
+stz $11
+rtl
+`.trim();
+}
+
+async function invokeLoad(
+  host: PluginHostIo,
+  area: "uw" | "ow",
+  symbols: Record<string, unknown>,
+): Promise<{ invoke: "helper" | "trampoline"; stage?: string }> {
+  const helper = symNumber(symbols, "load_helper");
+  const mailboxMode = symNumber(symbols, "mailbox_mode") ?? 0x0224;
+  const trampolineAddr = symNumber(symbols, "trampoline_addr") ?? 0x7e1000;
+
+  if (helper !== null) {
+    try {
+      await host.writeU8(mailboxMode, area === "uw" ? 0 : 1);
+      await host.writeU8(symNumber(symbols, "mailbox_status") ?? 0x0225, 0);
+      // Call helper: assemble tiny JSL helper / RTL at trampolineAddr then set PC
+      const code = `jsl $${helper.toString(16).padStart(6, "0")}\nrtl`;
+      const asm = await host.assembleWrite(code, trampolineAddr);
+      if (!asm.ok) return { invoke: "helper", stage: "assemble" };
+      await host.setPc(trampolineAddr & 0xffff, (trampolineAddr >> 16) & 0xff);
+      await host.frameAdvance(1);
+      return { invoke: "helper" };
+    } catch {
+      // fall through to trampoline
+    }
+  }
+
+  try {
+    const code = trampolineCode(area, symbols);
+    const asm = await host.assembleWrite(code, trampolineAddr);
+    if (!asm.ok) return { invoke: "trampoline", stage: "assemble" };
+    await host.setPc(trampolineAddr & 0xffff, (trampolineAddr >> 16) & 0xff);
+    await host.frameAdvance(2);
+    return { invoke: "trampoline" };
+  } catch {
+    return { invoke: "trampoline", stage: "run" };
+  }
+}
+
+async function verifyAfter(
+  host: PluginHostIo,
+  expected: { module: number; room_or_ow: number },
+  area: "uw" | "ow",
+  frames = 4,
+): Promise<{ ok: boolean; module: number; room_or_ow: number }> {
+  await host.frameAdvance(frames);
+  const module = await host.readU8(0x10);
+  const room_or_ow = area === "uw" ? await host.readU16le(0xa0) : await host.readU8(0x8a);
+  return {
+    ok: module === expected.module && room_or_ow === expected.room_or_ow,
+    module,
+    room_or_ow,
+  };
+}
+
+export async function dispatchHandler(args: DispatchArgs): Promise<ToolResult> {
+  const { kind, toolArgs, pluginDir, manifest, host, recipes } = args;
+
+  if (kind === "inventory") {
+    const written: string[] = [];
+    for (const [key, val] of Object.entries(toolArgs)) {
+      if (key === "fill" || key === "run_fixer") continue;
+      const field = recipes.inventoryFields[key];
+      if (!field) continue;
+      if (typeof val !== "number") continue;
+      if (field.width === "u8") await host.writeU8(field.address, val, field.domain);
+      else await host.writeU16le(field.address, val, field.domain);
+      written.push(key);
+    }
+    if (toolArgs.fill === "all") {
+      for (const [key, field] of Object.entries(recipes.inventoryFields)) {
+        const fillVal = key === "bombs" ? 10 : 1;
+        if (field.width === "u8") await host.writeU8(field.address, fillVal, field.domain);
+        else await host.writeU16le(field.address, fillVal, field.domain);
+        written.push(key);
+      }
+    }
+    let fixer_ran = false;
+    const fixer = symNumber(manifest.symbols, "equipment_fixer");
+    if (toolArgs.run_fixer !== false && fixer !== null) {
+      const trampolineAddr = symNumber(manifest.symbols, "trampoline_addr") ?? 0x7e1000;
+      await host.assembleWrite(`jsl $${fixer.toString(16).padStart(6, "0")}\nrtl`, trampolineAddr);
+      await host.setPc(trampolineAddr & 0xffff, (trampolineAddr >> 16) & 0xff);
+      await host.frameAdvance(1);
+      fixer_ran = true;
+    }
+    return okStructured(`inventory wrote ${written.length} field(s)`, {
+      ok: true,
+      written,
+      fixer_ran,
+    });
+  }
+
+  if (toolArgs.require_shuffle_remap === true && manifest.capabilities.shuffle_remap === false) {
+    return errResult("vanilla IDs only; shuffle remap not configured", "shuffle_remap_required");
+  }
+
+  await host.pause();
+
+  if (kind === "preset_load") {
+    const name = toolArgs.name;
+    if (typeof name !== "string" || !name) {
+      return errResult("name is required", "invalid_args");
+    }
+    let index: Record<string, string>;
+    try {
+      index = loadPresetIndex(pluginDir, manifest.presets);
+    } catch (err) {
+      return errResult(`cannot read presets index: ${(err as Error).message}`, "preset_index_error");
+    }
+    const rel = index[name];
+    if (!rel) {
+      return {
+        content: [{ type: "text", text: `unknown_preset: ${name}` }],
+        structuredContent: {
+          code: "unknown_preset",
+          message: `Unknown preset "${name}"`,
+          known_presets: Object.keys(index),
+        },
+        isError: true,
+      };
+    }
+    const preset = loadPresetFile(pluginDir, rel);
+    await applyWrites(host, recipes.preloadClears);
+    await pokeLinkCommon(host, preset);
+    if (preset.area === "uw") await pokeUw(host, preset);
+    else await pokeOw(host, preset);
+    if (preset.sram) {
+      for (const [addrStr, value] of Object.entries(preset.sram)) {
+        const addr = Number(addrStr);
+        await host.writeU8(addr & 0xffff, value);
+      }
+    }
+    const invoked = await invokeLoad(host, preset.area, manifest.symbols);
+    if (invoked.stage) {
+      return errResult(`load invoke failed at ${invoked.stage}`, "load_invoke_failed", `stage=${invoked.stage}`);
+    }
+    const v = await verifyAfter(host, preset.verify, preset.area);
+    if (!v.ok) {
+      return {
+        content: [{ type: "text", text: "verify_mismatch" }],
+        structuredContent: {
+          code: "verify_mismatch",
+          message: "post-load verify mismatch",
+          stage: "verify",
+          expected: preset.verify,
+          actual: { module: v.module, room_or_ow: v.room_or_ow },
+        },
+        isError: true,
+      };
+    }
+    return okStructured(`loaded preset ${name}`, {
+      ok: true,
+      module: v.module,
+      room_or_ow: v.room_or_ow,
+      notes: `invoke=${invoked.invoke}`,
+      invoke: invoked.invoke,
+    });
+  }
+
+  if (kind === "link_state") {
+    const area = toolArgs.overworld_area !== undefined ? "ow" : "uw";
+    const preset: PresetJson = {
+      area,
+      room_id: typeof toolArgs.room_id === "number" ? toolArgs.room_id : undefined,
+      overworld_area: typeof toolArgs.overworld_area === "number" ? toolArgs.overworld_area : undefined,
+      x: Number(toolArgs.x ?? 0),
+      y: Number(toolArgs.y ?? 0),
+      camera_h: Number(toolArgs.camera_h ?? toolArgs.x ?? 0),
+      camera_v: Number(toolArgs.camera_v ?? toolArgs.y ?? 0),
+      direction: Number(toolArgs.direction ?? 0),
+      equipped_item: Number(toolArgs.equipped_item ?? 0),
+      entrance: typeof toolArgs.entrance === "number" ? toolArgs.entrance : 0,
+      layout_floor: typeof toolArgs.layout_floor === "number" ? toolArgs.layout_floor : 0,
+      door_peg_layer: typeof toolArgs.door_peg_layer === "number" ? toolArgs.door_peg_layer : 0,
+      verify: {
+        module: area === "uw" ? 7 : 9,
+        room_or_ow:
+          area === "uw"
+            ? Number(toolArgs.room_id ?? 0)
+            : Number(toolArgs.overworld_area ?? 0),
+      },
+    };
+
+    const locationAffecting =
+      toolArgs.room_id !== undefined ||
+      toolArgs.overworld_area !== undefined ||
+      toolArgs.entrance !== undefined;
+
+    await applyWrites(host, locationAffecting ? recipes.preloadClears : []);
+    if (toolArgs.x !== undefined || toolArgs.y !== undefined) await pokeLinkCommon(host, preset);
+    if (locationAffecting) {
+      if (area === "uw") await pokeUw(host, preset);
+      else await pokeOw(host, preset);
+      const invoked = await invokeLoad(host, area, manifest.symbols);
+      if (invoked.stage) {
+        return errResult(`load invoke failed at ${invoked.stage}`, "load_invoke_failed");
+      }
+      const v = await verifyAfter(host, preset.verify, area);
+      if (!v.ok) {
+        return {
+          content: [{ type: "text", text: "verify_mismatch" }],
+          structuredContent: {
+            code: "verify_mismatch",
+            message: "post-load verify mismatch",
+            stage: "verify",
+            expected: preset.verify,
+            actual: { module: v.module, room_or_ow: v.room_or_ow },
+          },
+          isError: true,
+        };
+      }
+      return okStructured("set_link_state loaded", {
+        ok: true,
+        module: v.module,
+        room_or_ow: v.room_or_ow,
+        notes: `invoke=${invoked.invoke}`,
+        invoke: invoked.invoke,
+      });
+    }
+
+    return okStructured("set_link_state wrote fields", {
+      ok: true,
+      module: await host.readU8(0x10),
+      room_or_ow: area === "uw" ? await host.readU16le(0xa0) : await host.readU8(0x8a),
+      notes: "write-only (no location load)",
+    });
+  }
+
+  return errResult(`unsupported handler kind: ${kind}`, "plugin_handler_unsupported");
+}

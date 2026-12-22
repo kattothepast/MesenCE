@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { HostClient } from "../host.js";
 import type { MesenLauncher } from "../launcher.js";
+import type { LoadedPlugin } from "../plugin/register.js";
 import type { SymbolTable } from "../symbols.js";
 import { defaultDomainFor, resolveDomain } from "../domains.js";
 import {
@@ -20,6 +21,7 @@ export interface ToolOptions {
   layoutsDir?: string;
   symbols?: SymbolTable;
   launcher?: MesenLauncher;
+  plugin?: LoadedPlugin;
 }
 
 export interface EmulatorClient {
