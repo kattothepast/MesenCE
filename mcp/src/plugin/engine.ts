@@ -10,9 +10,133 @@ export interface InventoryField {
   width: "u8" | "u16le";
 }
 
+/** One WRAM write described by plugin `handlers/poke_maps.json`. */
+export interface PokeWrite {
+  width: "u8" | "u16le";
+  address: number;
+  domain?: string;
+  /** Preset field, or fallback chain (first defined number wins). */
+  field?: string | string[];
+  /** Constant write. Takes precedence over `field`. */
+  value?: number;
+  /** Used when no listed field is defined and `optional` is not set. */
+  default?: number;
+  /** Skip the write when every listed field is absent. */
+  optional?: boolean;
+  /** Added before shift and mask (for example scroll − 2). */
+  add?: number;
+  /** Logical right shift after add. */
+  shift?: number;
+  /** Mask applied after shift. */
+  mask?: number;
+}
+
+export interface PokeMaps {
+  common: PokeWrite[];
+  uw: PokeWrite[];
+  ow: PokeWrite[];
+}
+
 export interface EngineRecipes {
   preloadClears: WriteStep[];
   inventoryFields: Record<string, InventoryField>;
+  /** Plugin poke tables. Omitted or empty means the engine writes no poke addresses. */
+  pokeMaps?: PokeMaps;
+}
+
+export function emptyPokeMaps(): PokeMaps {
+  return { common: [], uw: [], ow: [] };
+}
+
+const POKE_ROOT_KEYS = new Set(["common", "uw", "ow", "note"]);
+const POKE_WRITE_KEYS = new Set([
+  "width",
+  "address",
+  "domain",
+  "field",
+  "value",
+  "default",
+  "optional",
+  "add",
+  "shift",
+  "mask",
+  "note",
+]);
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function isNonEmptyStringArray(v: unknown): v is string[] {
+  return Array.isArray(v) && v.length > 0 && v.every((f) => typeof f === "string" && f.length > 0);
+}
+
+function reqInt(v: unknown, where: string): number {
+  if (typeof v !== "number" || !Number.isSafeInteger(v)) {
+    throw new Error(`${where} must be an integer`);
+  }
+  return v;
+}
+
+function parsePokeWrite(raw: unknown, where: string): PokeWrite {
+  if (!isPlainObject(raw)) throw new Error(`${where} must be an object`);
+  for (const key of Object.keys(raw)) {
+    if (!POKE_WRITE_KEYS.has(key)) throw new Error(`${where} has unknown key ${key}`);
+  }
+  if (raw.width !== "u8" && raw.width !== "u16le") {
+    throw new Error(`${where}.width must be u8 or u16le`);
+  }
+  const address = reqInt(raw.address, `${where}.address`);
+  if (address < 0 || address > 0xffff) throw new Error(`${where}.address must be 0..65535`);
+  const write: PokeWrite = { width: raw.width, address };
+  if (raw.domain !== undefined) {
+    if (typeof raw.domain !== "string" || !raw.domain) throw new Error(`${where}.domain must be a non-empty string`);
+    write.domain = raw.domain;
+  }
+  if (raw.field !== undefined) {
+    if (typeof raw.field === "string" && raw.field) write.field = raw.field;
+    else if (isNonEmptyStringArray(raw.field)) write.field = raw.field;
+    else throw new Error(`${where}.field must be a non-empty string or string array`);
+  }
+  if (raw.value !== undefined) write.value = reqInt(raw.value, `${where}.value`);
+  if (write.value === undefined && write.field === undefined) {
+    throw new Error(`${where} needs field or value`);
+  }
+  if (raw.default !== undefined) write.default = reqInt(raw.default, `${where}.default`);
+  if (raw.optional !== undefined) {
+    if (typeof raw.optional !== "boolean") throw new Error(`${where}.optional must be a boolean`);
+    write.optional = raw.optional;
+  }
+  if (raw.add !== undefined) write.add = reqInt(raw.add, `${where}.add`);
+  if (raw.shift !== undefined) {
+    const shift = reqInt(raw.shift, `${where}.shift`);
+    if (shift < 0 || shift > 31) throw new Error(`${where}.shift must be 0..31`);
+    write.shift = shift;
+  }
+  if (raw.mask !== undefined) {
+    const mask = reqInt(raw.mask, `${where}.mask`);
+    if (mask < 0) throw new Error(`${where}.mask must be >= 0`);
+    write.mask = mask;
+  }
+  return write;
+}
+
+function parsePokeGroup(raw: unknown, name: string): PokeWrite[] {
+  if (!Array.isArray(raw)) throw new Error(`poke_maps.${name} must be an array`);
+  return raw.map((item, i) => parsePokeWrite(item, `poke_maps.${name}[${i}]`));
+}
+
+/** Parse plugin `handlers/poke_maps.json`. Addresses come only from this object. */
+export function parsePokeMaps(raw: unknown): PokeMaps {
+  if (!isPlainObject(raw)) throw new Error("poke_maps.json must be an object");
+  for (const key of Object.keys(raw)) {
+    if (!POKE_ROOT_KEYS.has(key)) throw new Error(`poke_maps.json has unknown key ${key}`);
+  }
+  return {
+    common: parsePokeGroup(raw.common, "common"),
+    uw: parsePokeGroup(raw.uw, "uw"),
+    ow: parsePokeGroup(raw.ow, "ow"),
+  };
 }
 
 export interface DispatchArgs {
@@ -70,85 +194,59 @@ async function applyWrites(host: PluginHostIo, steps: WriteStep[]): Promise<void
   }
 }
 
-async function pokeLinkCommon(host: PluginHostIo, p: PresetJson): Promise<void> {
-  await host.writeU16le(0x22, p.x);
-  await host.writeU16le(0x20, p.y);
-  await host.writeU16le(0xe0, p.camera_h);
-  await host.writeU16le(0x120, p.camera_h);
-  await host.writeU16le(0xe2, p.camera_h);
-  await host.writeU16le(0x11e, p.camera_h);
-  await host.writeU16le(0xe6, p.camera_v);
-  await host.writeU16le(0x124, p.camera_v);
-  await host.writeU16le(0xe8, p.camera_v);
-  await host.writeU16le(0x122, p.camera_v);
-  await host.writeU8(0x303, p.equipped_item);
-  await host.writeU8(0x2f, p.direction);
+function presetField(preset: PresetJson, key: string): number | undefined {
+  const v = (preset as unknown as Record<string, unknown>)[key];
+  if (typeof v !== "number" || !Number.isFinite(v)) return undefined;
+  return v;
 }
 
-async function pokeUw(host: PluginHostIo, p: PresetJson): Promise<void> {
-  const room = p.room_id ?? 0;
-  await host.writeU16le(0xa0, room);
-  await host.writeU16le(0x48e, room);
-  await host.writeU8(0x10e, p.entrance ?? 0);
-  await host.writeU8(0x1b, 1);
-  const lf = p.layout_floor ?? 0;
-  // quadrants + floor packing matches lttphack LoadPresetUnderworldData bit unpack;
-  // full bit unpack is applied by freerom helper when present. Host writes raw layout_floor
-  // to $A4 low nibble path via helper mailbox; also stash at SCRAP for trampoline recipes.
-  await host.writeU8(0xa4, lf & 0x0f);
-  const dpl = p.door_peg_layer ?? 0;
-  await host.writeU8(0x6c, dpl & 0x03);
-  await host.writeU8(0xee, (dpl >> 2) & 0x01);
-  await host.writeU8(0x476, (dpl >> 3) & 0x01);
+function resolvePokeValue(preset: PresetJson, write: PokeWrite): number | undefined {
+  let n: number | undefined;
+  if (write.value !== undefined) {
+    n = write.value;
+  } else {
+    const fields = write.field === undefined ? [] : Array.isArray(write.field) ? write.field : [write.field];
+    for (const key of fields) {
+      const found = presetField(preset, key);
+      if (found !== undefined) {
+        n = found;
+        break;
+      }
+    }
+    if (n === undefined) {
+      if (write.optional || write.default === undefined) return undefined;
+      n = write.default;
+    }
+  }
+  const shifted = ((n + (write.add ?? 0)) >>> (write.shift ?? 0)) >>> 0;
+  return write.mask === undefined ? shifted : (shifted & write.mask) >>> 0;
 }
 
-async function pokeOw(host: PluginHostIo, p: PresetJson): Promise<void> {
-  const area = p.overworld_area ?? p.room_id ?? 0;
-  await host.writeU8(0x8a, area & 0xff);
-  await host.writeU16le(0x40a, area);
-  await host.writeU8(0x1b, 0);
-  if (p.scroll_x !== undefined) {
-    await host.writeU16le(0x61c, p.scroll_x);
-    await host.writeU16le(0x61e, (p.scroll_x - 2) & 0xffff);
+async function applyPokeList(host: PluginHostIo, preset: PresetJson, writes: PokeWrite[]): Promise<void> {
+  for (const write of writes) {
+    const value = resolvePokeValue(preset, write);
+    if (value === undefined) continue;
+    if (write.width === "u8") await host.writeU8(write.address, value & 0xff, write.domain);
+    else await host.writeU16le(write.address, value & 0xffff, write.domain);
   }
-  if (p.scroll_y !== undefined) {
-    await host.writeU16le(0x618, p.scroll_y);
-    await host.writeU16le(0x61a, (p.scroll_y - 2) & 0xffff);
-  }
-  if (p.tilemap !== undefined) await host.writeU16le(0x84, p.tilemap);
 }
 
-function trampolineCode(area: "uw" | "ow", symbols: Record<string, unknown>): string {
-  // FastROM long JSLs remapped from JP1.0 $02D854/$028157 (UW) per lttphack PresetLoadArea_UW.
-  // OW chain uses symbols.ow_load_* when provided; otherwise assemble a minimal RTL stub that
-  // still exercises assemble+setPc for unit tests — live smoke (Task 5) requires full symbols.
-  if (area === "uw") {
-    const a = symNumber(symbols, "uw_load") ?? 0x82d854;
-    const b = symNumber(symbols, "uw_rebuild") ?? 0x828157;
-    return `
-sep #$30
-lda #$00
-pha
-plb
-jsl $${a.toString(16).padStart(6, "0")}
-jsl $${b.toString(16).padStart(6, "0")}
-lda #$07
-sta $10
-stz $11
-rtl
-`.trim();
+/** Apply plugin poke tables. `which` selects common Link fields, the area table, or both. */
+async function applyPokeMaps(
+  host: PluginHostIo,
+  preset: PresetJson,
+  maps: PokeMaps | undefined,
+  which: "all" | "common" | "area",
+): Promise<void> {
+  const resolved = maps ?? emptyPokeMaps();
+  if (which === "all" || which === "common") await applyPokeList(host, preset, resolved.common);
+  if (which === "all" || which === "area") {
+    await applyPokeList(host, preset, preset.area === "uw" ? resolved.uw : resolved.ow);
   }
-  const ow = symNumber(symbols, "ow_load") ?? 0x82ea30;
-  return `
-sep #$30
-stz $1b
-jsl $${ow.toString(16).padStart(6, "0")}
-lda #$09
-sta $10
-stz $11
-rtl
-`.trim();
 }
+
+/** ScratchBufferV — never GFXSTRIPES $7E1000. */
+const DEFAULT_TRAMPOLINE = 0x7ebeb0;
 
 function cpuRegisters(cpu: Record<string, unknown>): Record<string, number> {
   const regs = (cpu.registers ?? cpu) as Record<string, unknown>;
@@ -160,15 +258,15 @@ function cpuRegisters(cpu: Record<string, unknown>): Record<string, number> {
 }
 
 /**
- * Run freerom McpLoadHelper by setting PC to the ROM entry (not a WRAM JSL).
+ * Invoke a ROM entry by parking STP at trampoline WRAM and setting PC into ROM.
  * Mesen/baserom BRK→BSOD when multi-byte ops are fetched from $7E trampoline WRAM;
- * instead park STP at trampoline_addr and push a JSL-style return so helper RTL is safe.
+ * frame_advance re-enters NMI/main and abandons a set PC — instruction-step instead.
  */
-async function invokeHelperDirect(
+async function invokeRomEntry(
   host: PluginHostIo,
-  helper: number,
+  romEntry: number,
   trampolineAddr: number,
-  mailboxStatus: number,
+  options?: { mailboxStatus?: number },
 ): Promise<{ ok: boolean; stage?: string }> {
   const park = await host.assembleWrite("stp", trampolineAddr);
   if (!park.ok) return { ok: false, stage: "assemble" };
@@ -186,24 +284,59 @@ async function invokeHelperDirect(
 
   if (typeof host.setCpuState === "function") {
     await host.setCpuState({
-      PC: helper & 0xffff,
-      K: (helper >> 16) & 0xff,
+      PC: romEntry & 0xffff,
+      K: (romEntry >> 16) & 0xff,
       SP: sp,
       S: sp,
     });
   } else {
-    await host.setPc(helper & 0xffff, (helper >> 16) & 0xff);
+    await host.setPc(romEntry & 0xffff, (romEntry >> 16) & 0xff);
   }
 
-  // frame_advance re-enters NMI/main and abandons the helper PC; step instructions instead.
   const stepFn = typeof host.step === "function" ? host.step.bind(host) : null;
-  for (let i = 0; i < 256; i++) {
-    if (stepFn) await stepFn(256, "instruction");
-    else await host.frameAdvance(1);
-    const status = await host.readU8(mailboxStatus);
-    if (status !== 0) return { ok: status === 0x80 };
+  const mailboxStatus = options?.mailboxStatus;
+  if (mailboxStatus !== undefined) {
+    for (let i = 0; i < 256; i++) {
+      if (stepFn) await stepFn(256, "instruction");
+      else await host.frameAdvance(1);
+      const status = await host.readU8(mailboxStatus);
+      if (status !== 0) return { ok: status === 0x80 };
+    }
+    return { ok: false, stage: "mailbox_timeout" };
   }
-  return { ok: false, stage: "mailbox_timeout" };
+
+  // No mailbox: one instruction-step batch (RTL → STP park).
+  if (stepFn) await stepFn(256, "instruction");
+  else await host.frameAdvance(1);
+  return { ok: true };
+}
+
+async function invokeTrampolineFallback(
+  host: PluginHostIo,
+  area: "uw" | "ow",
+  symbols: Record<string, unknown>,
+  trampolineAddr: number,
+): Promise<{ ok: boolean; stage?: string }> {
+  // FastROM long entries remapped from JP1.0 $02D854/$028157 (UW) / OW load.
+  // Host writes former trampoline side-effects (module / indoor flag); ROM calls use STP/ROM/step.
+  if (area === "uw") {
+    const uwLoad = symNumber(symbols, "uw_load") ?? 0x82d854;
+    const uwRebuild = symNumber(symbols, "uw_rebuild") ?? 0x828157;
+    const a = await invokeRomEntry(host, uwLoad, trampolineAddr);
+    if (!a.ok) return { ok: false, stage: a.stage ?? "uw_load" };
+    const b = await invokeRomEntry(host, uwRebuild, trampolineAddr);
+    if (!b.ok) return { ok: false, stage: b.stage ?? "uw_rebuild" };
+    await host.writeU8(0x10, 7);
+    await host.writeU8(0x11, 0);
+    return { ok: true };
+  }
+  const owLoad = symNumber(symbols, "ow_load") ?? 0x82ea30;
+  await host.writeU8(0x1b, 0);
+  const ran = await invokeRomEntry(host, owLoad, trampolineAddr);
+  if (!ran.ok) return { ok: false, stage: ran.stage ?? "ow_load" };
+  await host.writeU8(0x10, 9);
+  await host.writeU8(0x11, 0);
+  return { ok: true };
 }
 
 async function invokeLoad(
@@ -214,13 +347,13 @@ async function invokeLoad(
   const helper = symNumber(symbols, "load_helper");
   const mailboxMode = symNumber(symbols, "mailbox_mode") ?? 0x0224;
   const mailboxStatus = symNumber(symbols, "mailbox_status") ?? 0x0225;
-  const trampolineAddr = symNumber(symbols, "trampoline_addr") ?? 0x7ebeb0;
+  const trampolineAddr = symNumber(symbols, "trampoline_addr") ?? DEFAULT_TRAMPOLINE;
 
   if (helper !== null) {
     try {
       await host.writeU8(mailboxMode, area === "uw" ? 0 : 1);
       await host.writeU8(mailboxStatus, 0);
-      const ran = await invokeHelperDirect(host, helper, trampolineAddr, mailboxStatus);
+      const ran = await invokeRomEntry(host, helper, trampolineAddr, { mailboxStatus });
       if (!ran.ok) return { invoke: "helper", stage: ran.stage ?? "run" };
       return { invoke: "helper" };
     } catch {
@@ -229,12 +362,8 @@ async function invokeLoad(
   }
 
   try {
-    // Fallback: write payload ending in STP (avoid RTL into garbage stack).
-    const code = `${trampolineCode(area, symbols).replace(/\nrtl\s*$/i, "")}\nstp`;
-    const asm = await host.assembleWrite(code, trampolineAddr);
-    if (!asm.ok) return { invoke: "trampoline", stage: "assemble" };
-    await host.setPc(trampolineAddr & 0xffff, (trampolineAddr >> 16) & 0xff);
-    await host.frameAdvance(2);
+    const ran = await invokeTrampolineFallback(host, area, symbols, trampolineAddr);
+    if (!ran.ok) return { invoke: "trampoline", stage: ran.stage ?? "run" };
     return { invoke: "trampoline" };
   } catch {
     return { invoke: "trampoline", stage: "run" };
@@ -282,10 +411,11 @@ export async function dispatchHandler(args: DispatchArgs): Promise<ToolResult> {
     let fixer_ran = false;
     const fixer = symNumber(manifest.symbols, "equipment_fixer");
     if (toolArgs.run_fixer !== false && fixer !== null) {
-      const trampolineAddr = symNumber(manifest.symbols, "trampoline_addr") ?? 0x7e1000;
-      await host.assembleWrite(`jsl $${fixer.toString(16).padStart(6, "0")}\nrtl`, trampolineAddr);
-      await host.setPc(trampolineAddr & 0xffff, (trampolineAddr >> 16) & 0xff);
-      await host.frameAdvance(1);
+      const trampolineAddr = symNumber(manifest.symbols, "trampoline_addr") ?? DEFAULT_TRAMPOLINE;
+      const ran = await invokeRomEntry(host, fixer, trampolineAddr);
+      if (!ran.ok) {
+        return errResult(`equipment_fixer failed at ${ran.stage ?? "run"}`, "fixer_invoke_failed");
+      }
       fixer_ran = true;
     }
     return okStructured(`inventory wrote ${written.length} field(s)`, {
@@ -326,9 +456,7 @@ export async function dispatchHandler(args: DispatchArgs): Promise<ToolResult> {
     }
     const preset = loadPresetFile(pluginDir, rel);
     await applyWrites(host, recipes.preloadClears);
-    await pokeLinkCommon(host, preset);
-    if (preset.area === "uw") await pokeUw(host, preset);
-    else await pokeOw(host, preset);
+    await applyPokeMaps(host, preset, recipes.pokeMaps, "all");
     if (preset.sram) {
       for (const [addrStr, value] of Object.entries(preset.sram)) {
         const addr = Number(addrStr);
@@ -400,10 +528,11 @@ export async function dispatchHandler(args: DispatchArgs): Promise<ToolResult> {
       toolArgs.entrance !== undefined;
 
     await applyWrites(host, locationAffecting ? recipes.preloadClears : []);
-    if (toolArgs.x !== undefined || toolArgs.y !== undefined) await pokeLinkCommon(host, preset);
+    if (toolArgs.x !== undefined || toolArgs.y !== undefined) {
+      await applyPokeMaps(host, preset, recipes.pokeMaps, "common");
+    }
     if (locationAffecting) {
-      if (area === "uw") await pokeUw(host, preset);
-      else await pokeOw(host, preset);
+      await applyPokeMaps(host, preset, recipes.pokeMaps, "area");
       const invoked = await invokeLoad(host, area, manifest.symbols);
       if (invoked.stage) {
         return errResult(`load invoke failed at ${invoked.stage}`, "load_invoke_failed");

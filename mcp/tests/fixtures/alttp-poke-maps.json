@@ -1,0 +1,55 @@
+{
+  "note": "ALTTP WRAM poke maps. Copy this file to alttp-baserom/mcp-plugin/handlers/poke_maps.json. layout_floor low nibble and door_peg_layer bit unpack match lttphack LoadPresetUnderworldData; the freerom helper applies the full quadrant unpack when it is present.",
+  "common": [
+    { "field": "x", "width": "u16le", "address": 34 },
+    { "field": "y", "width": "u16le", "address": 32 },
+    { "field": "camera_h", "width": "u16le", "address": 224 },
+    { "field": "camera_h", "width": "u16le", "address": 288 },
+    { "field": "camera_h", "width": "u16le", "address": 226 },
+    { "field": "camera_h", "width": "u16le", "address": 286 },
+    { "field": "camera_v", "width": "u16le", "address": 230 },
+    { "field": "camera_v", "width": "u16le", "address": 292 },
+    { "field": "camera_v", "width": "u16le", "address": 232 },
+    { "field": "camera_v", "width": "u16le", "address": 290 },
+    { "field": "equipped_item", "width": "u8", "address": 771 },
+    { "field": "direction", "width": "u8", "address": 47 }
+  ],
+  "uw": [
+    { "field": "room_id", "default": 0, "width": "u16le", "address": 160 },
+    { "field": "room_id", "default": 0, "width": "u16le", "address": 1166 },
+    { "field": "entrance", "default": 0, "width": "u8", "address": 270 },
+    { "value": 1, "width": "u8", "address": 27, "note": "Indoor flag." },
+    {
+      "field": "layout_floor",
+      "default": 0,
+      "mask": 15,
+      "width": "u8",
+      "address": 164,
+      "note": "Low nibble only. Full quadrant unpack stays in the freerom helper."
+    },
+    { "field": "door_peg_layer", "default": 0, "mask": 3, "width": "u8", "address": 108 },
+    { "field": "door_peg_layer", "default": 0, "shift": 2, "mask": 1, "width": "u8", "address": 238 },
+    { "field": "door_peg_layer", "default": 0, "shift": 3, "mask": 1, "width": "u8", "address": 1142 }
+  ],
+  "ow": [
+    {
+      "field": ["overworld_area", "room_id"],
+      "default": 0,
+      "mask": 255,
+      "width": "u8",
+      "address": 138
+    },
+    {
+      "field": ["overworld_area", "room_id"],
+      "default": 0,
+      "width": "u16le",
+      "address": 1034
+    },
+    { "value": 0, "width": "u8", "address": 27, "note": "Clear indoor flag." },
+    { "field": "scroll_x", "optional": true, "width": "u16le", "address": 1564 },
+    { "field": "scroll_x", "optional": true, "add": -2, "mask": 65535, "width": "u16le", "address": 1566 },
+    { "field": "scroll_y", "optional": true, "width": "u16le", "address": 1560 },
+    { "field": "scroll_y", "optional": true, "add": -2, "mask": 65535, "width": "u16le", "address": 1562 },
+    { "field": "tilemap", "optional": true, "width": "u16le", "address": 132 }
+  ]
+}

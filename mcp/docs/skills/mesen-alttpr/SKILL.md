@@ -42,13 +42,16 @@ Do not loop `mesen_press_buttons` + `mesen_frame_advance`. Bundle input, wait, a
 
 - `mcp/` core stays generic: built-in tools are `mesen_*`; layouts observe/write.
 - **Warps / Link state:** load the alttp-baserom MCP plugin (`MESEN_MCP_PLUGIN_PATH` or `--plugin` pointing at `alttp-baserom/mcp-plugin`). Use plugin tools `load_preset`, `set_link_state`, and `set_inventory` (vanilla-stable IDs). Do not hardcode ALTTP warp logic into `mcp/src/tools/`.
+- **Poke maps:** Link / UW / OW WRAM addresses live in `alttp-baserom/mcp-plugin/handlers/poke_maps.json`. Schema: `mcp/schemas/poke-maps.schema.json`. Example to copy onto a paired festive-winter commit: `mcp/tests/fixtures/alttp-poke-maps.json`. A plugin directory without that file applies no poke writes.
 - Seed-suite helpers in `alttpr-baserom` `tests/helpers/nav.py` remain valid for pytest; prefer the MCP plugin for interactive MCP sessions.
 - Sibling `lttphack` is ASM reference only (algorithms for poke+load).
 
 ## 5. Plugin warps
 
+**Boot prerequisite:** `load_preset` / interactive warps need the game **past title** (file-select → continue, or already in-game). Do **not** call them from cold attract (`module=20`); verify will fail. Advance past the title screen first (e.g. `mesen_run` / held input), then warp.
+
 1. Ensure sidecar started with plugin: `MESEN_MCP_PLUGIN_PATH=/path/to/alttp-baserom/mcp-plugin`.
 2. `tools/list` should include `load_preset`, `set_link_state`, `set_inventory`.
-3. Example: `{ "name": "load_preset", "arguments": { "name": "courtyard" } }` → expect `ok`, `module: 7`, `room_or_ow: 85`.
+3. Confirm past title (not attract / `module=20`), then example: `{ "name": "load_preset", "arguments": { "name": "courtyard" } }` → expect `ok`, `module: 7`, `room_or_ow: 85`.
 4. Inventory: `{ "name": "set_inventory", "arguments": { "sword": 2, "bow": 2 } }`.
 5. On `unknown_preset`, use returned `known_presets`. On shuffle seeds, do not pass `require_shuffle_remap: true` in v1.

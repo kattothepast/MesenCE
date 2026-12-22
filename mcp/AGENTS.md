@@ -14,6 +14,10 @@ This sidecar is game-agnostic. Drive MesenCE through `AutomationHost`; keep layo
 
 Point `MESEN_MCP_PLUGIN_PATH` (or `--plugin`) at a directory with `plugin.json`. For ALTTP / festive baserom warps, use `alttp-baserom/mcp-plugin` (sibling festive baserom tree). That package registers `load_preset`, `set_link_state`, and `set_inventory` (vanilla-stable room/entrance/OW IDs). See `docs/skills/mesen-alttpr/SKILL.md` §4–5. Do not hardcode ALTTP warp tools under `src/tools/`.
 
+`load_preset` / interactive warps require being **past title** (in-game or file-select→continue), not cold attract (`module=20`).
+
+Poke address tables come from the loaded plugin's `handlers/poke_maps.json` (schema `schemas/poke-maps.schema.json`, ALTTP example `tests/fixtures/alttp-poke-maps.json`). Ship the same file at `alttp-baserom/mcp-plugin/handlers/poke_maps.json` on a paired festive-winter commit when baserom does not have it yet. Without that file the engine writes no poke addresses.
+
 ## Layouts and workflows
 
 - `mesen_layout` actions: `list|observe|write`. Layout fields use Mesen domain names.
