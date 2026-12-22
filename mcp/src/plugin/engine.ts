@@ -118,37 +118,8 @@ async function pokeOw(host: PluginHostIo, p: PresetJson): Promise<void> {
   if (p.tilemap !== undefined) await host.writeU16le(0x84, p.tilemap);
 }
 
-function trampolineCode(area: "uw" | "ow", symbols: Record<string, unknown>): string {
-  // FastROM long JSLs remapped from JP1.0 $02D854/$028157 (UW) per lttphack PresetLoadArea_UW.
-  // OW chain uses symbols.ow_load_* when provided; otherwise assemble a minimal RTL stub that
-  // still exercises assemble+setPc for unit tests — live smoke (Task 5) requires full symbols.
-  if (area === "uw") {
-    const a = symNumber(symbols, "uw_load") ?? 0x82d854;
-    const b = symNumber(symbols, "uw_rebuild") ?? 0x828157;
-    return `
-sep #$30
-lda #$00
-pha
-plb
-jsl $${a.toString(16).padStart(6, "0")}
-jsl $${b.toString(16).padStart(6, "0")}
-lda #$07
-sta $10
-stz $11
-rtl
-`.trim();
-  }
-  const ow = symNumber(symbols, "ow_load") ?? 0x82ea30;
-  return `
-sep #$30
-stz $1b
-jsl $${ow.toString(16).padStart(6, "0")}
-lda #$09
-sta $10
-stz $11
-rtl
-`.trim();
-}
+/** ScratchBufferV — never GFXSTRIPES $7E1000. */
+const DEFAULT_TRAMPOLINE = 0x7ebeb0;
 
 function cpuRegisters(cpu: Record<string, unknown>): Record<string, number> {
   const regs = (cpu.registers ?? cpu) as Record<string, unknown>;
@@ -160,15 +131,15 @@ function cpuRegisters(cpu: Record<string, unknown>): Record<string, number> {
 }
 
 /**
- * Run freerom McpLoadHelper by setting PC to the ROM entry (not a WRAM JSL).
+ * Invoke a ROM entry by parking STP at trampoline WRAM and setting PC into ROM.
  * Mesen/baserom BRK→BSOD when multi-byte ops are fetched from $7E trampoline WRAM;
- * instead park STP at trampoline_addr and push a JSL-style return so helper RTL is safe.
+ * frame_advance re-enters NMI/main and abandons a set PC — instruction-step instead.
  */
-async function invokeHelperDirect(
+async function invokeRomEntry(
   host: PluginHostIo,
-  helper: number,
+  romEntry: number,
   trampolineAddr: number,
-  mailboxStatus: number,
+  options?: { mailboxStatus?: number },
 ): Promise<{ ok: boolean; stage?: string }> {
   const park = await host.assembleWrite("stp", trampolineAddr);
   if (!park.ok) return { ok: false, stage: "assemble" };
@@ -186,24 +157,59 @@ async function invokeHelperDirect(
 
   if (typeof host.setCpuState === "function") {
     await host.setCpuState({
-      PC: helper & 0xffff,
-      K: (helper >> 16) & 0xff,
+      PC: romEntry & 0xffff,
+      K: (romEntry >> 16) & 0xff,
       SP: sp,
       S: sp,
     });
   } else {
-    await host.setPc(helper & 0xffff, (helper >> 16) & 0xff);
+    await host.setPc(romEntry & 0xffff, (romEntry >> 16) & 0xff);
   }
 
-  // frame_advance re-enters NMI/main and abandons the helper PC; step instructions instead.
   const stepFn = typeof host.step === "function" ? host.step.bind(host) : null;
-  for (let i = 0; i < 256; i++) {
-    if (stepFn) await stepFn(256, "instruction");
-    else await host.frameAdvance(1);
-    const status = await host.readU8(mailboxStatus);
-    if (status !== 0) return { ok: status === 0x80 };
+  const mailboxStatus = options?.mailboxStatus;
+  if (mailboxStatus !== undefined) {
+    for (let i = 0; i < 256; i++) {
+      if (stepFn) await stepFn(256, "instruction");
+      else await host.frameAdvance(1);
+      const status = await host.readU8(mailboxStatus);
+      if (status !== 0) return { ok: status === 0x80 };
+    }
+    return { ok: false, stage: "mailbox_timeout" };
   }
-  return { ok: false, stage: "mailbox_timeout" };
+
+  // No mailbox: one instruction-step batch (RTL → STP park).
+  if (stepFn) await stepFn(256, "instruction");
+  else await host.frameAdvance(1);
+  return { ok: true };
+}
+
+async function invokeTrampolineFallback(
+  host: PluginHostIo,
+  area: "uw" | "ow",
+  symbols: Record<string, unknown>,
+  trampolineAddr: number,
+): Promise<{ ok: boolean; stage?: string }> {
+  // FastROM long entries remapped from JP1.0 $02D854/$028157 (UW) / OW load.
+  // Host writes former trampoline side-effects (module / indoor flag); ROM calls use STP/ROM/step.
+  if (area === "uw") {
+    const uwLoad = symNumber(symbols, "uw_load") ?? 0x82d854;
+    const uwRebuild = symNumber(symbols, "uw_rebuild") ?? 0x828157;
+    const a = await invokeRomEntry(host, uwLoad, trampolineAddr);
+    if (!a.ok) return { ok: false, stage: a.stage ?? "uw_load" };
+    const b = await invokeRomEntry(host, uwRebuild, trampolineAddr);
+    if (!b.ok) return { ok: false, stage: b.stage ?? "uw_rebuild" };
+    await host.writeU8(0x10, 7);
+    await host.writeU8(0x11, 0);
+    return { ok: true };
+  }
+  const owLoad = symNumber(symbols, "ow_load") ?? 0x82ea30;
+  await host.writeU8(0x1b, 0);
+  const ran = await invokeRomEntry(host, owLoad, trampolineAddr);
+  if (!ran.ok) return { ok: false, stage: ran.stage ?? "ow_load" };
+  await host.writeU8(0x10, 9);
+  await host.writeU8(0x11, 0);
+  return { ok: true };
 }
 
 async function invokeLoad(
@@ -214,13 +220,13 @@ async function invokeLoad(
   const helper = symNumber(symbols, "load_helper");
   const mailboxMode = symNumber(symbols, "mailbox_mode") ?? 0x0224;
   const mailboxStatus = symNumber(symbols, "mailbox_status") ?? 0x0225;
-  const trampolineAddr = symNumber(symbols, "trampoline_addr") ?? 0x7ebeb0;
+  const trampolineAddr = symNumber(symbols, "trampoline_addr") ?? DEFAULT_TRAMPOLINE;
 
   if (helper !== null) {
     try {
       await host.writeU8(mailboxMode, area === "uw" ? 0 : 1);
       await host.writeU8(mailboxStatus, 0);
-      const ran = await invokeHelperDirect(host, helper, trampolineAddr, mailboxStatus);
+      const ran = await invokeRomEntry(host, helper, trampolineAddr, { mailboxStatus });
       if (!ran.ok) return { invoke: "helper", stage: ran.stage ?? "run" };
       return { invoke: "helper" };
     } catch {
@@ -229,12 +235,8 @@ async function invokeLoad(
   }
 
   try {
-    // Fallback: write payload ending in STP (avoid RTL into garbage stack).
-    const code = `${trampolineCode(area, symbols).replace(/\nrtl\s*$/i, "")}\nstp`;
-    const asm = await host.assembleWrite(code, trampolineAddr);
-    if (!asm.ok) return { invoke: "trampoline", stage: "assemble" };
-    await host.setPc(trampolineAddr & 0xffff, (trampolineAddr >> 16) & 0xff);
-    await host.frameAdvance(2);
+    const ran = await invokeTrampolineFallback(host, area, symbols, trampolineAddr);
+    if (!ran.ok) return { invoke: "trampoline", stage: ran.stage ?? "run" };
     return { invoke: "trampoline" };
   } catch {
     return { invoke: "trampoline", stage: "run" };
@@ -282,10 +284,11 @@ export async function dispatchHandler(args: DispatchArgs): Promise<ToolResult> {
     let fixer_ran = false;
     const fixer = symNumber(manifest.symbols, "equipment_fixer");
     if (toolArgs.run_fixer !== false && fixer !== null) {
-      const trampolineAddr = symNumber(manifest.symbols, "trampoline_addr") ?? 0x7e1000;
-      await host.assembleWrite(`jsl $${fixer.toString(16).padStart(6, "0")}\nrtl`, trampolineAddr);
-      await host.setPc(trampolineAddr & 0xffff, (trampolineAddr >> 16) & 0xff);
-      await host.frameAdvance(1);
+      const trampolineAddr = symNumber(manifest.symbols, "trampoline_addr") ?? DEFAULT_TRAMPOLINE;
+      const ran = await invokeRomEntry(host, fixer, trampolineAddr);
+      if (!ran.ok) {
+        return errResult(`equipment_fixer failed at ${ran.stage ?? "run"}`, "fixer_invoke_failed");
+      }
       fixer_ran = true;
     }
     return okStructured(`inventory wrote ${written.length} field(s)`, {

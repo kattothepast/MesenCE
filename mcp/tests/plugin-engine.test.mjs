@@ -164,8 +164,47 @@ test("shuffle remap required errors when capability false", async () => {
   assert.match(result.structuredContent.message, /vanilla IDs only/);
 });
 
-test("invoke uses trampoline when load_helper missing", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "preset-plugin-"));
+/** Assert STP-park + ROM setCpuState + step (not WRAM multi-byte / frameAdvance). */
+function assertSafeRomInvoke(calls, { romEntry, trampolineAddr }) {
+  const parkIdx = calls.findIndex(
+    (c) => c[0] === "assembleWrite" && typeof c[1] === "string" && /^\s*stp\s*$/i.test(c[1]),
+  );
+  assert.ok(parkIdx >= 0, "must assemble STP park");
+  assert.equal(calls[parkIdx][2], trampolineAddr);
+  assert.equal(/\bjsl\b/i.test(String(calls[parkIdx][1])), false, "STP park must not be WRAM JSL");
+
+  const setCpuIdx = calls.findIndex(
+    (c, i) =>
+      i > parkIdx &&
+      c[0] === "setCpuState" &&
+      c[1]?.PC === (romEntry & 0xffff) &&
+      c[1]?.K === ((romEntry >> 16) & 0xff),
+  );
+  assert.ok(setCpuIdx > parkIdx, "setCpuState must target ROM entry after STP park");
+
+  const names = calls.map((c) => c[0]);
+  const stepIdx = names.indexOf("step", setCpuIdx);
+  assert.ok(stepIdx > setCpuIdx, "must instruction-step after setCpuState");
+
+  const window = calls.slice(parkIdx, stepIdx + 1);
+  assert.equal(
+    window.some((c) => c[0] === "frameAdvance"),
+    false,
+    "must not frameAdvance before ROM step completes",
+  );
+  assert.equal(
+    window.some((c) => c[0] === "setPc"),
+    false,
+    "must not setPc into WRAM trampoline",
+  );
+  assert.equal(
+    window.some((c) => c[0] === "assembleWrite" && /\bjsl\b/i.test(String(c[1]))),
+    false,
+    "must not assemble WRAM JSL payload for invoke",
+  );
+}
+
+function writeUwPreset(dir) {
   fs.mkdirSync(path.join(dir, "presets", "uw"), { recursive: true });
   fs.writeFileSync(
     path.join(dir, "presets", "index.json"),
@@ -189,6 +228,12 @@ test("invoke uses trampoline when load_helper missing", async () => {
       verify: { module: 7, room_or_ow: 0x104 },
     }),
   );
+}
+
+test("invoke uses trampoline when load_helper missing", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "preset-plugin-"));
+  writeUwPreset(dir);
+  const uwLoad = 0x82d854;
   const host = fakeHost();
   host.ram[0x10] = 7;
   host.ram[0xa0] = 0x04;
@@ -207,8 +252,8 @@ test("invoke uses trampoline when load_helper missing", async () => {
     layouts: [],
     symbols: {
       load_helper: null,
-      trampoline_addr: 0x7e1000,
-      uw_load: 0x82d854,
+      // omit trampoline_addr — default must be $7EBEB0, never $7E1000
+      uw_load: uwLoad,
       uw_rebuild: 0x828157,
       mailbox_mode: 0x0224,
       mailbox_status: 0x0225,
@@ -229,8 +274,54 @@ test("invoke uses trampoline when load_helper missing", async () => {
   });
   assert.equal(result.structuredContent.ok, true);
   assert.equal(result.structuredContent.invoke, "trampoline");
-  assert.ok(host.calls.some((c) => c[0] === "assembleWrite"));
-  assert.ok(host.calls.some((c) => c[0] === "setPc"));
+  assertSafeRomInvoke(host.calls, { romEntry: uwLoad, trampolineAddr: 0x7ebeb0 });
+  assert.equal(
+    host.calls.some((c) => c[0] === "assembleWrite" && c[2] === 0x7e1000),
+    false,
+    "trampoline fallback must not use $7E1000",
+  );
+});
+
+test("equipment_fixer invoke uses STP/ROM/step with default $7EBEB0", async () => {
+  const fixer = 0x908abc;
+  const host = fakeHost();
+  const manifest = validateManifest({
+    id: "alttp-baserom",
+    version: "0.1.0",
+    tools: [
+      {
+        name: "set_inventory",
+        description: "inv",
+        params: { type: "object" },
+        handler: { kind: "inventory" },
+      },
+    ],
+    layouts: [],
+    // no trampoline_addr — default must be $7EBEB0 not $7E1000
+    symbols: { equipment_fixer: fixer },
+    presets: "presets/index.json",
+    capabilities: { shuffle_remap: false },
+  });
+  const result = await dispatchHandler({
+    kind: "inventory",
+    toolArgs: { sword: 1, run_fixer: true },
+    pluginDir: "/tmp",
+    manifest,
+    host,
+    recipes: {
+      inventoryFields: {
+        sword: { domain: "snesWorkRam", address: 0xf359, width: "u8" },
+      },
+    },
+  });
+  assert.equal(result.isError, undefined);
+  assert.equal(result.structuredContent.fixer_ran, true);
+  assertSafeRomInvoke(host.calls, { romEntry: fixer, trampolineAddr: 0x7ebeb0 });
+  assert.equal(
+    host.calls.some((c) => c[0] === "assembleWrite" && c[2] === 0x7e1000),
+    false,
+    "equipment_fixer must not default trampoline to $7E1000",
+  );
 });
 
 test("invoke prefers helper when load_helper symbol set", async () => {
