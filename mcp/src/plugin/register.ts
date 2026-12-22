@@ -1,15 +1,29 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Tool } from "@modelcontextprotocol/server";
+import { createHostIo } from "./host-io.js";
+import { dispatchHandler, type EngineRecipes } from "./engine.js";
 import { loadPluginManifest, PluginManifestError } from "./manifest.js";
 import type { PluginManifest } from "./types.js";
-import { errResult, okStructured, type ToolContext, type ToolResult } from "../tools/shared.js";
+import { errResult, type ToolContext, type ToolResult } from "../tools/shared.js";
 
 export interface LoadedPlugin {
   dir: string;
   manifest: PluginManifest;
   tools: Tool[];
   call(name: string, args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult>;
+}
+
+function loadRecipes(dir: string): EngineRecipes {
+  const clearsPath = path.join(dir, "handlers", "preload_clears.json");
+  const invPath = path.join(dir, "handlers", "inventory_fields.json");
+  const preloadClears = fs.existsSync(clearsPath)
+    ? (JSON.parse(fs.readFileSync(clearsPath, "utf8")) as EngineRecipes["preloadClears"])
+    : [];
+  const inventoryFields = fs.existsSync(invPath)
+    ? (JSON.parse(fs.readFileSync(invPath, "utf8")) as EngineRecipes["inventoryFields"])
+    : {};
+  return { preloadClears, inventoryFields };
 }
 
 export function tryLoadPlugin(dir: string | null): LoadedPlugin | null {
@@ -32,17 +46,18 @@ export function loadPluginOrThrow(dir: string): LoadedPlugin {
     dir,
     manifest,
     tools,
-    async call(name, args, _ctx) {
+    async call(name, args, ctx) {
       const def = byName.get(name);
       if (!def) return errResult(`Unknown plugin tool: ${name}`, "plugin_tool_unknown");
-      // Task 2 replaces this stub with engine.dispatch
-      return okStructured(`plugin stub ${def.handler.kind}`, {
-        ok: false,
-        code: "plugin_engine_unimplemented",
-        handler: def.handler.kind,
-        args,
-        plugin: manifest.id,
-        hint: "Engine lands in Task 2",
+      const host = createHostIo(ctx);
+      const recipes = loadRecipes(dir);
+      return dispatchHandler({
+        kind: def.handler.kind,
+        toolArgs: args,
+        pluginDir: dir,
+        manifest,
+        host,
+        recipes,
       });
     },
   };

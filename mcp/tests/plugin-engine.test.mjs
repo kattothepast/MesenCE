@@ -1,0 +1,226 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { dispatchHandler } from "../dist/plugin/engine.js";
+import { validateManifest } from "../dist/plugin/manifest.js";
+
+function fakeHost(ram = Buffer.alloc(0x10000, 0)) {
+  const calls = [];
+  return {
+    calls,
+    ram,
+    async readU8(addr) {
+      return ram[addr];
+    },
+    async readU16le(addr) {
+      return ram[addr] | (ram[addr + 1] << 8);
+    },
+    async writeU8(addr, value) {
+      calls.push(["writeU8", addr, value]);
+      ram[addr] = value & 0xff;
+    },
+    async writeU16le(addr, value) {
+      calls.push(["writeU16le", addr, value]);
+      ram[addr] = value & 0xff;
+      ram[addr + 1] = (value >> 8) & 0xff;
+    },
+    async writeBytes(addr, data) {
+      calls.push(["writeBytes", addr, data]);
+      Buffer.from(data).copy(ram, addr);
+    },
+    async pause() {
+      calls.push(["pause"]);
+    },
+    async frameAdvance(n) {
+      calls.push(["frameAdvance", n]);
+    },
+    async assembleWrite() {
+      calls.push(["assembleWrite"]);
+      return { ok: true, address: 0x7e1000 };
+    },
+    async setPc(pc, k = 0x7e) {
+      calls.push(["setPc", pc, k]);
+    },
+    async getCpu() {
+      return { registers: { PC: 0, K: 0 } };
+    },
+  };
+}
+
+test("inventory handler applies write list and optional fixer skip", async () => {
+  const host = fakeHost();
+  const manifest = validateManifest({
+    id: "alttp-baserom",
+    version: "0.1.0",
+    tools: [
+      {
+        name: "set_inventory",
+        description: "inv",
+        params: { type: "object" },
+        handler: { kind: "inventory" },
+      },
+    ],
+    layouts: [],
+    symbols: { equipment_fixer: null },
+    presets: "presets/index.json",
+    capabilities: { shuffle_remap: false },
+  });
+  const result = await dispatchHandler({
+    kind: "inventory",
+    toolArgs: { sword: 2, bow: 2 },
+    pluginDir: "/tmp",
+    manifest,
+    host,
+    recipes: {
+      inventoryFields: {
+        sword: { domain: "snesWorkRam", address: 0xf359, width: "u8" },
+        bow: { domain: "snesWorkRam", address: 0xf340, width: "u8" },
+      },
+    },
+  });
+  assert.equal(result.isError, undefined);
+  assert.equal(result.structuredContent.ok, true);
+  assert.equal(host.ram[0xf359], 2);
+  assert.equal(host.ram[0xf340], 2);
+});
+
+test("unknown preset returns known names", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "preset-plugin-"));
+  fs.mkdirSync(path.join(dir, "presets"));
+  fs.writeFileSync(
+    path.join(dir, "presets", "index.json"),
+    JSON.stringify({
+      "links_bed": "uw/links_bed.json",
+      "ow_eastern": "ow/outside_eastern.json",
+    }),
+  );
+  const host = fakeHost();
+  const manifest = validateManifest({
+    id: "alttp-baserom",
+    version: "0.1.0",
+    tools: [
+      {
+        name: "load_preset",
+        description: "p",
+        params: { type: "object" },
+        handler: { kind: "preset_load" },
+      },
+    ],
+    layouts: [],
+    symbols: {},
+    presets: "presets/index.json",
+    capabilities: { shuffle_remap: false },
+  });
+  const result = await dispatchHandler({
+    kind: "preset_load",
+    toolArgs: { name: "nope" },
+    pluginDir: dir,
+    manifest,
+    host,
+    recipes: { preloadClears: [], inventoryFields: {} },
+  });
+  assert.equal(result.isError, true);
+  assert.equal(result.structuredContent.code, "unknown_preset");
+  assert.deepEqual(result.structuredContent.known_presets.sort(), ["links_bed", "ow_eastern"]);
+});
+
+test("shuffle remap required errors when capability false", async () => {
+  const host = fakeHost();
+  const manifest = validateManifest({
+    id: "alttp-baserom",
+    version: "0.1.0",
+    tools: [
+      {
+        name: "set_link_state",
+        description: "s",
+        params: { type: "object" },
+        handler: { kind: "link_state" },
+      },
+    ],
+    layouts: [],
+    symbols: {},
+    presets: "presets/index.json",
+    capabilities: { shuffle_remap: false },
+  });
+  const result = await dispatchHandler({
+    kind: "link_state",
+    toolArgs: { room_id: 1, require_shuffle_remap: true },
+    pluginDir: "/tmp",
+    manifest,
+    host,
+    recipes: { preloadClears: [], inventoryFields: {} },
+  });
+  assert.equal(result.isError, true);
+  assert.match(result.structuredContent.message, /vanilla IDs only/);
+});
+
+test("invoke uses trampoline when load_helper missing", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "preset-plugin-"));
+  fs.mkdirSync(path.join(dir, "presets", "uw"), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, "presets", "index.json"),
+    JSON.stringify({ links_bed: "uw/links_bed.json" }),
+  );
+  fs.writeFileSync(
+    path.join(dir, "presets", "uw", "links_bed.json"),
+    JSON.stringify({
+      area: "uw",
+      room_id: 0x104,
+      x: 0x0940,
+      y: 0x215a,
+      camera_h: 0x0900,
+      camera_v: 0x2110,
+      direction: 2,
+      equipped_item: 0,
+      entrance: 0,
+      layout_floor: 0x20,
+      door_peg_layer: 0,
+      dead_sprites: 0,
+      verify: { module: 7, room_or_ow: 0x104 },
+    }),
+  );
+  const host = fakeHost();
+  host.ram[0x10] = 7;
+  host.ram[0xa0] = 0x04;
+  host.ram[0xa1] = 0x01;
+  const manifest = validateManifest({
+    id: "alttp-baserom",
+    version: "0.1.0",
+    tools: [
+      {
+        name: "load_preset",
+        description: "p",
+        params: { type: "object" },
+        handler: { kind: "preset_load" },
+      },
+    ],
+    layouts: [],
+    symbols: {
+      load_helper: null,
+      trampoline_addr: 0x7e1000,
+      uw_load: 0x82d854,
+      uw_rebuild: 0x828157,
+      mailbox_mode: 0x0224,
+      mailbox_status: 0x0225,
+    },
+    presets: "presets/index.json",
+    capabilities: { shuffle_remap: false },
+  });
+  const result = await dispatchHandler({
+    kind: "preset_load",
+    toolArgs: { name: "links_bed" },
+    pluginDir: dir,
+    manifest,
+    host,
+    recipes: {
+      preloadClears: [{ domain: "snesWorkRam", address: 0x5d, width: "u8", value: 0 }],
+      inventoryFields: {},
+    },
+  });
+  assert.equal(result.structuredContent.ok, true);
+  assert.equal(result.structuredContent.invoke, "trampoline");
+  assert.ok(host.calls.some((c) => c[0] === "assembleWrite"));
+  assert.ok(host.calls.some((c) => c[0] === "setPc"));
+});

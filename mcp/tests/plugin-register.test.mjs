@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { tryLoadPlugin, loadPluginOrThrow } from "../dist/plugin/register.js";
-import { listTools, handleToolCall } from "../dist/tools.js";
+import { listTools } from "../dist/tools.js";
 import { PluginManifestError } from "../dist/plugin/manifest.js";
 
 function writeMinimalPlugin(dir) {
