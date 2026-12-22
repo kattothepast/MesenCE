@@ -8,8 +8,10 @@ export interface PluginHostIo {
   writeBytes(address: number, data: number[], domain?: string): Promise<void>;
   pause(): Promise<void>;
   frameAdvance(count: number): Promise<void>;
+  step(count?: number, type?: string): Promise<void>;
   assembleWrite(code: string, address: number, domain?: string): Promise<{ ok: boolean; address: number }>;
   setPc(pc: number, k?: number): Promise<void>;
+  setCpuState(state: Record<string, number>): Promise<void>;
   getCpu(): Promise<Record<string, unknown>>;
 }
 
@@ -39,6 +41,9 @@ export function createHostIo(ctx: ToolContext): PluginHostIo {
     async frameAdvance(count) {
       await ctx.bh.call("frame_advance", { count });
     },
+    async step(count = 1, type = "instruction") {
+      await ctx.bh.call("step", { type, count });
+    },
     async assembleWrite(code, address, domain) {
       const r = (await ctx.bh.call("assemble", {
         code,
@@ -50,6 +55,9 @@ export function createHostIo(ctx: ToolContext): PluginHostIo {
     },
     async setPc(pc, k = 0) {
       await ctx.bh.call("set_cpu_state", { state: { PC: pc, K: k } });
+    },
+    async setCpuState(state) {
+      await ctx.bh.call("set_cpu_state", { state });
     },
     async getCpu() {
       return (await ctx.bh.call("get_cpu_state", {})) as Record<string, unknown>;

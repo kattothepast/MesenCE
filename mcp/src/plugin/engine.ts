@@ -150,6 +150,62 @@ rtl
 `.trim();
 }
 
+function cpuRegisters(cpu: Record<string, unknown>): Record<string, number> {
+  const regs = (cpu.registers ?? cpu) as Record<string, unknown>;
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(regs)) {
+    if (typeof v === "number" && Number.isFinite(v)) out[k] = v;
+  }
+  return out;
+}
+
+/**
+ * Run freerom McpLoadHelper by setting PC to the ROM entry (not a WRAM JSL).
+ * Mesen/baserom BRK→BSOD when multi-byte ops are fetched from $7E trampoline WRAM;
+ * instead park STP at trampoline_addr and push a JSL-style return so helper RTL is safe.
+ */
+async function invokeHelperDirect(
+  host: PluginHostIo,
+  helper: number,
+  trampolineAddr: number,
+  mailboxStatus: number,
+): Promise<{ ok: boolean; stage?: string }> {
+  const park = await host.assembleWrite("stp", trampolineAddr);
+  if (!park.ok) return { ok: false, stage: "assemble" };
+
+  const regs = cpuRegisters(await host.getCpu());
+  let sp = (regs.SP ?? regs.S ?? 0x1ff) & 0xffff;
+  // RTL returns to (pulled + 1); push trampolineAddr-1 as JSL would.
+  const retMinus1 = (trampolineAddr - 1) >>> 0;
+  sp = (sp - 1) & 0xffff;
+  await host.writeU8(sp, (retMinus1 >> 16) & 0xff); // PBR
+  sp = (sp - 1) & 0xffff;
+  await host.writeU8(sp, (retMinus1 >> 8) & 0xff); // PCH
+  sp = (sp - 1) & 0xffff;
+  await host.writeU8(sp, retMinus1 & 0xff); // PCL
+
+  if (typeof host.setCpuState === "function") {
+    await host.setCpuState({
+      PC: helper & 0xffff,
+      K: (helper >> 16) & 0xff,
+      SP: sp,
+      S: sp,
+    });
+  } else {
+    await host.setPc(helper & 0xffff, (helper >> 16) & 0xff);
+  }
+
+  // frame_advance re-enters NMI/main and abandons the helper PC; step instructions instead.
+  const stepFn = typeof host.step === "function" ? host.step.bind(host) : null;
+  for (let i = 0; i < 256; i++) {
+    if (stepFn) await stepFn(256, "instruction");
+    else await host.frameAdvance(1);
+    const status = await host.readU8(mailboxStatus);
+    if (status !== 0) return { ok: status === 0x80 };
+  }
+  return { ok: false, stage: "mailbox_timeout" };
+}
+
 async function invokeLoad(
   host: PluginHostIo,
   area: "uw" | "ow",
@@ -157,18 +213,15 @@ async function invokeLoad(
 ): Promise<{ invoke: "helper" | "trampoline"; stage?: string }> {
   const helper = symNumber(symbols, "load_helper");
   const mailboxMode = symNumber(symbols, "mailbox_mode") ?? 0x0224;
-  const trampolineAddr = symNumber(symbols, "trampoline_addr") ?? 0x7e1000;
+  const mailboxStatus = symNumber(symbols, "mailbox_status") ?? 0x0225;
+  const trampolineAddr = symNumber(symbols, "trampoline_addr") ?? 0x7ebeb0;
 
   if (helper !== null) {
     try {
       await host.writeU8(mailboxMode, area === "uw" ? 0 : 1);
-      await host.writeU8(symNumber(symbols, "mailbox_status") ?? 0x0225, 0);
-      // Call helper: assemble tiny JSL helper / RTL at trampolineAddr then set PC
-      const code = `jsl $${helper.toString(16).padStart(6, "0")}\nrtl`;
-      const asm = await host.assembleWrite(code, trampolineAddr);
-      if (!asm.ok) return { invoke: "helper", stage: "assemble" };
-      await host.setPc(trampolineAddr & 0xffff, (trampolineAddr >> 16) & 0xff);
-      await host.frameAdvance(1);
+      await host.writeU8(mailboxStatus, 0);
+      const ran = await invokeHelperDirect(host, helper, trampolineAddr, mailboxStatus);
+      if (!ran.ok) return { invoke: "helper", stage: ran.stage ?? "run" };
       return { invoke: "helper" };
     } catch {
       // fall through to trampoline
@@ -176,7 +229,8 @@ async function invokeLoad(
   }
 
   try {
-    const code = trampolineCode(area, symbols);
+    // Fallback: write payload ending in STP (avoid RTL into garbage stack).
+    const code = `${trampolineCode(area, symbols).replace(/\nrtl\s*$/i, "")}\nstp`;
     const asm = await host.assembleWrite(code, trampolineAddr);
     if (!asm.ok) return { invoke: "trampoline", stage: "assemble" };
     await host.setPc(trampolineAddr & 0xffff, (trampolineAddr >> 16) & 0xff);
@@ -279,6 +333,14 @@ export async function dispatchHandler(args: DispatchArgs): Promise<ToolResult> {
       for (const [addrStr, value] of Object.entries(preset.sram)) {
         const addr = Number(addrStr);
         await host.writeU8(addr & 0xffff, value);
+      }
+    }
+    if (toolArgs.inventory_overlay && typeof toolArgs.inventory_overlay === "object") {
+      for (const [key, val] of Object.entries(toolArgs.inventory_overlay as Record<string, unknown>)) {
+        const field = recipes.inventoryFields[key];
+        if (!field || typeof val !== "number") continue;
+        if (field.width === "u8") await host.writeU8(field.address, val, field.domain);
+        else await host.writeU16le(field.address, val, field.domain);
       }
     }
     const invoked = await invokeLoad(host, preset.area, manifest.symbols);
