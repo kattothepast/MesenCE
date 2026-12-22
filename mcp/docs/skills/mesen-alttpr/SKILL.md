@@ -42,6 +42,7 @@ Do not loop `mesen_press_buttons` + `mesen_frame_advance`. Bundle input, wait, a
 
 - `mcp/` core stays generic: built-in tools are `mesen_*`; layouts observe/write.
 - **Warps / Link state:** load the alttp-baserom MCP plugin (`MESEN_MCP_PLUGIN_PATH` or `--plugin` pointing at `alttp-baserom/mcp-plugin`). Use plugin tools `load_preset`, `set_link_state`, and `set_inventory` (vanilla-stable IDs). Do not hardcode ALTTP warp logic into `mcp/src/tools/`.
+- **Poke maps:** Link / UW / OW WRAM addresses live in `alttp-baserom/mcp-plugin/handlers/poke_maps.json`. Schema: `mcp/schemas/poke-maps.schema.json`. Example to copy onto a paired festive-winter commit: `mcp/tests/fixtures/alttp-poke-maps.json`. A plugin directory without that file applies no poke writes.
 - Seed-suite helpers in `alttpr-baserom` `tests/helpers/nav.py` remain valid for pytest; prefer the MCP plugin for interactive MCP sessions.
 - Sibling `lttphack` is ASM reference only (algorithms for poke+load).
 

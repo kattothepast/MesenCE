@@ -10,9 +10,133 @@ export interface InventoryField {
   width: "u8" | "u16le";
 }
 
+/** One WRAM write described by plugin `handlers/poke_maps.json`. */
+export interface PokeWrite {
+  width: "u8" | "u16le";
+  address: number;
+  domain?: string;
+  /** Preset field, or fallback chain (first defined number wins). */
+  field?: string | string[];
+  /** Constant write. Takes precedence over `field`. */
+  value?: number;
+  /** Used when no listed field is defined and `optional` is not set. */
+  default?: number;
+  /** Skip the write when every listed field is absent. */
+  optional?: boolean;
+  /** Added before shift and mask (for example scroll − 2). */
+  add?: number;
+  /** Logical right shift after add. */
+  shift?: number;
+  /** Mask applied after shift. */
+  mask?: number;
+}
+
+export interface PokeMaps {
+  common: PokeWrite[];
+  uw: PokeWrite[];
+  ow: PokeWrite[];
+}
+
 export interface EngineRecipes {
   preloadClears: WriteStep[];
   inventoryFields: Record<string, InventoryField>;
+  /** Plugin poke tables. Omitted or empty means the engine writes no poke addresses. */
+  pokeMaps?: PokeMaps;
+}
+
+export function emptyPokeMaps(): PokeMaps {
+  return { common: [], uw: [], ow: [] };
+}
+
+const POKE_ROOT_KEYS = new Set(["common", "uw", "ow", "note"]);
+const POKE_WRITE_KEYS = new Set([
+  "width",
+  "address",
+  "domain",
+  "field",
+  "value",
+  "default",
+  "optional",
+  "add",
+  "shift",
+  "mask",
+  "note",
+]);
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function isNonEmptyStringArray(v: unknown): v is string[] {
+  return Array.isArray(v) && v.length > 0 && v.every((f) => typeof f === "string" && f.length > 0);
+}
+
+function reqInt(v: unknown, where: string): number {
+  if (typeof v !== "number" || !Number.isSafeInteger(v)) {
+    throw new Error(`${where} must be an integer`);
+  }
+  return v;
+}
+
+function parsePokeWrite(raw: unknown, where: string): PokeWrite {
+  if (!isPlainObject(raw)) throw new Error(`${where} must be an object`);
+  for (const key of Object.keys(raw)) {
+    if (!POKE_WRITE_KEYS.has(key)) throw new Error(`${where} has unknown key ${key}`);
+  }
+  if (raw.width !== "u8" && raw.width !== "u16le") {
+    throw new Error(`${where}.width must be u8 or u16le`);
+  }
+  const address = reqInt(raw.address, `${where}.address`);
+  if (address < 0 || address > 0xffff) throw new Error(`${where}.address must be 0..65535`);
+  const write: PokeWrite = { width: raw.width, address };
+  if (raw.domain !== undefined) {
+    if (typeof raw.domain !== "string" || !raw.domain) throw new Error(`${where}.domain must be a non-empty string`);
+    write.domain = raw.domain;
+  }
+  if (raw.field !== undefined) {
+    if (typeof raw.field === "string" && raw.field) write.field = raw.field;
+    else if (isNonEmptyStringArray(raw.field)) write.field = raw.field;
+    else throw new Error(`${where}.field must be a non-empty string or string array`);
+  }
+  if (raw.value !== undefined) write.value = reqInt(raw.value, `${where}.value`);
+  if (write.value === undefined && write.field === undefined) {
+    throw new Error(`${where} needs field or value`);
+  }
+  if (raw.default !== undefined) write.default = reqInt(raw.default, `${where}.default`);
+  if (raw.optional !== undefined) {
+    if (typeof raw.optional !== "boolean") throw new Error(`${where}.optional must be a boolean`);
+    write.optional = raw.optional;
+  }
+  if (raw.add !== undefined) write.add = reqInt(raw.add, `${where}.add`);
+  if (raw.shift !== undefined) {
+    const shift = reqInt(raw.shift, `${where}.shift`);
+    if (shift < 0 || shift > 31) throw new Error(`${where}.shift must be 0..31`);
+    write.shift = shift;
+  }
+  if (raw.mask !== undefined) {
+    const mask = reqInt(raw.mask, `${where}.mask`);
+    if (mask < 0) throw new Error(`${where}.mask must be >= 0`);
+    write.mask = mask;
+  }
+  return write;
+}
+
+function parsePokeGroup(raw: unknown, name: string): PokeWrite[] {
+  if (!Array.isArray(raw)) throw new Error(`poke_maps.${name} must be an array`);
+  return raw.map((item, i) => parsePokeWrite(item, `poke_maps.${name}[${i}]`));
+}
+
+/** Parse plugin `handlers/poke_maps.json`. Addresses come only from this object. */
+export function parsePokeMaps(raw: unknown): PokeMaps {
+  if (!isPlainObject(raw)) throw new Error("poke_maps.json must be an object");
+  for (const key of Object.keys(raw)) {
+    if (!POKE_ROOT_KEYS.has(key)) throw new Error(`poke_maps.json has unknown key ${key}`);
+  }
+  return {
+    common: parsePokeGroup(raw.common, "common"),
+    uw: parsePokeGroup(raw.uw, "uw"),
+    ow: parsePokeGroup(raw.ow, "ow"),
+  };
 }
 
 export interface DispatchArgs {
@@ -70,52 +194,55 @@ async function applyWrites(host: PluginHostIo, steps: WriteStep[]): Promise<void
   }
 }
 
-async function pokeLinkCommon(host: PluginHostIo, p: PresetJson): Promise<void> {
-  await host.writeU16le(0x22, p.x);
-  await host.writeU16le(0x20, p.y);
-  await host.writeU16le(0xe0, p.camera_h);
-  await host.writeU16le(0x120, p.camera_h);
-  await host.writeU16le(0xe2, p.camera_h);
-  await host.writeU16le(0x11e, p.camera_h);
-  await host.writeU16le(0xe6, p.camera_v);
-  await host.writeU16le(0x124, p.camera_v);
-  await host.writeU16le(0xe8, p.camera_v);
-  await host.writeU16le(0x122, p.camera_v);
-  await host.writeU8(0x303, p.equipped_item);
-  await host.writeU8(0x2f, p.direction);
+function presetField(preset: PresetJson, key: string): number | undefined {
+  const v = (preset as unknown as Record<string, unknown>)[key];
+  if (typeof v !== "number" || !Number.isFinite(v)) return undefined;
+  return v;
 }
 
-async function pokeUw(host: PluginHostIo, p: PresetJson): Promise<void> {
-  const room = p.room_id ?? 0;
-  await host.writeU16le(0xa0, room);
-  await host.writeU16le(0x48e, room);
-  await host.writeU8(0x10e, p.entrance ?? 0);
-  await host.writeU8(0x1b, 1);
-  const lf = p.layout_floor ?? 0;
-  // quadrants + floor packing matches lttphack LoadPresetUnderworldData bit unpack;
-  // full bit unpack is applied by freerom helper when present. Host writes raw layout_floor
-  // to $A4 low nibble path via helper mailbox; also stash at SCRAP for trampoline recipes.
-  await host.writeU8(0xa4, lf & 0x0f);
-  const dpl = p.door_peg_layer ?? 0;
-  await host.writeU8(0x6c, dpl & 0x03);
-  await host.writeU8(0xee, (dpl >> 2) & 0x01);
-  await host.writeU8(0x476, (dpl >> 3) & 0x01);
+function resolvePokeValue(preset: PresetJson, write: PokeWrite): number | undefined {
+  let n: number | undefined;
+  if (write.value !== undefined) {
+    n = write.value;
+  } else {
+    const fields = write.field === undefined ? [] : Array.isArray(write.field) ? write.field : [write.field];
+    for (const key of fields) {
+      const found = presetField(preset, key);
+      if (found !== undefined) {
+        n = found;
+        break;
+      }
+    }
+    if (n === undefined) {
+      if (write.optional || write.default === undefined) return undefined;
+      n = write.default;
+    }
+  }
+  const shifted = ((n + (write.add ?? 0)) >>> (write.shift ?? 0)) >>> 0;
+  return write.mask === undefined ? shifted : (shifted & write.mask) >>> 0;
 }
 
-async function pokeOw(host: PluginHostIo, p: PresetJson): Promise<void> {
-  const area = p.overworld_area ?? p.room_id ?? 0;
-  await host.writeU8(0x8a, area & 0xff);
-  await host.writeU16le(0x40a, area);
-  await host.writeU8(0x1b, 0);
-  if (p.scroll_x !== undefined) {
-    await host.writeU16le(0x61c, p.scroll_x);
-    await host.writeU16le(0x61e, (p.scroll_x - 2) & 0xffff);
+async function applyPokeList(host: PluginHostIo, preset: PresetJson, writes: PokeWrite[]): Promise<void> {
+  for (const write of writes) {
+    const value = resolvePokeValue(preset, write);
+    if (value === undefined) continue;
+    if (write.width === "u8") await host.writeU8(write.address, value & 0xff, write.domain);
+    else await host.writeU16le(write.address, value & 0xffff, write.domain);
   }
-  if (p.scroll_y !== undefined) {
-    await host.writeU16le(0x618, p.scroll_y);
-    await host.writeU16le(0x61a, (p.scroll_y - 2) & 0xffff);
+}
+
+/** Apply plugin poke tables. `which` selects common Link fields, the area table, or both. */
+async function applyPokeMaps(
+  host: PluginHostIo,
+  preset: PresetJson,
+  maps: PokeMaps | undefined,
+  which: "all" | "common" | "area",
+): Promise<void> {
+  const resolved = maps ?? emptyPokeMaps();
+  if (which === "all" || which === "common") await applyPokeList(host, preset, resolved.common);
+  if (which === "all" || which === "area") {
+    await applyPokeList(host, preset, preset.area === "uw" ? resolved.uw : resolved.ow);
   }
-  if (p.tilemap !== undefined) await host.writeU16le(0x84, p.tilemap);
 }
 
 /** ScratchBufferV — never GFXSTRIPES $7E1000. */
@@ -329,9 +456,7 @@ export async function dispatchHandler(args: DispatchArgs): Promise<ToolResult> {
     }
     const preset = loadPresetFile(pluginDir, rel);
     await applyWrites(host, recipes.preloadClears);
-    await pokeLinkCommon(host, preset);
-    if (preset.area === "uw") await pokeUw(host, preset);
-    else await pokeOw(host, preset);
+    await applyPokeMaps(host, preset, recipes.pokeMaps, "all");
     if (preset.sram) {
       for (const [addrStr, value] of Object.entries(preset.sram)) {
         const addr = Number(addrStr);
@@ -403,10 +528,11 @@ export async function dispatchHandler(args: DispatchArgs): Promise<ToolResult> {
       toolArgs.entrance !== undefined;
 
     await applyWrites(host, locationAffecting ? recipes.preloadClears : []);
-    if (toolArgs.x !== undefined || toolArgs.y !== undefined) await pokeLinkCommon(host, preset);
+    if (toolArgs.x !== undefined || toolArgs.y !== undefined) {
+      await applyPokeMaps(host, preset, recipes.pokeMaps, "common");
+    }
     if (locationAffecting) {
-      if (area === "uw") await pokeUw(host, preset);
-      else await pokeOw(host, preset);
+      await applyPokeMaps(host, preset, recipes.pokeMaps, "area");
       const invoked = await invokeLoad(host, area, manifest.symbols);
       if (invoked.stage) {
         return errResult(`load invoke failed at ${invoked.stage}`, "load_invoke_failed");

@@ -92,6 +92,8 @@ That manifest registers `load_preset`, `set_link_state`, and `set_inventory` (va
 
 `load_preset` / interactive warps need the ROM **past title** (file-select → continue, or already in-game). Cold attract (`module=20`) will fail post-load verify — advance past the title screen first.
 
+Link / room / overworld poke addresses come from the plugin file `handlers/poke_maps.json` (schema: `schemas/poke-maps.schema.json`). The engine does not ship an ALTTP address table. Festive baserom must include that file at `alttp-baserom/mcp-plugin/handlers/poke_maps.json`. Copy `tests/fixtures/alttp-poke-maps.json` on a paired `festive-winter` commit when the package does not have it yet. A plugin directory without the file applies no poke writes.
+
 ## License
 
 The MCP sidecar TypeScript is MIT. MesenCE itself remains GPL-3.0.

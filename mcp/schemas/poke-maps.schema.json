@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MCP plugin poke maps",
+  "description": "Write lists the engine applies for shared Link fields and underworld / overworld loads. The core engine ships no ALTTP address table. A loaded plugin provides this object as handlers/poke_maps.json. Festive baserom path: alttp-baserom/mcp-plugin/handlers/poke_maps.json (paired commit). Worked example: mcp/tests/fixtures/alttp-poke-maps.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["common", "uw", "ow"],
+  "properties": {
+    "note": { "type": "string" },
+    "common": { "$ref": "#/$defs/writes" },
+    "uw": { "$ref": "#/$defs/writes" },
+    "ow": { "$ref": "#/$defs/writes" }
+  },
+  "$defs": {
+    "writes": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/write" }
+    },
+    "write": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["width", "address"],
+      "anyOf": [{ "required": ["field"] }, { "required": ["value"] }],
+      "properties": {
+        "note": {
+          "type": "string",
+          "description": "Ignored by the engine. Documents why this write exists."
+        },
+        "width": { "enum": ["u8", "u16le"] },
+        "address": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "Offset in domain (default snesWorkRam when domain is omitted)."
+        },
+        "domain": { "type": "string", "minLength": 1 },
+        "field": {
+          "description": "Preset field, or a fallback chain. The first defined number wins. Ignored when value is set.",
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string", "minLength": 1 }
+            }
+          ]
+        },
+        "value": {
+          "type": "integer",
+          "description": "Constant to write. Takes precedence over field."
+        },
+        "default": {
+          "type": "integer",
+          "description": "Used when every listed field is absent, unless optional is true."
+        },
+        "optional": {
+          "type": "boolean",
+          "description": "When true, skip the write if every listed field is absent."
+        },
+        "add": {
+          "type": "integer",
+          "description": "Added to the resolved number before shift and mask."
+        },
+        "shift": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 31,
+          "description": "Logical right shift after add."
+        },
+        "mask": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Bit mask applied after shift."
+        }
+      }
+    }
+  }
+}
