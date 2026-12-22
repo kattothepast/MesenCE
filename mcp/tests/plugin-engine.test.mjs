@@ -36,15 +36,23 @@ function fakeHost(ram = Buffer.alloc(0x10000, 0)) {
     async frameAdvance(n) {
       calls.push(["frameAdvance", n]);
     },
+    async step(count = 1, type = "instruction") {
+      calls.push(["step", count, type]);
+      // Simulate freerom helper completing on first step batch.
+      if (ram[0x0225] === 0) ram[0x0225] = 0x80;
+    },
     async assembleWrite() {
       calls.push(["assembleWrite"]);
-      return { ok: true, address: 0x7e1000 };
+      return { ok: true, address: 0x7ebeb0 };
     },
     async setPc(pc, k = 0x7e) {
       calls.push(["setPc", pc, k]);
     },
+    async setCpuState(state) {
+      calls.push(["setCpuState", state]);
+    },
     async getCpu() {
-      return { registers: { PC: 0, K: 0 } };
+      return { registers: { PC: 0, K: 0, SP: 0x1ff, S: 0x1ff } };
     },
   };
 }
