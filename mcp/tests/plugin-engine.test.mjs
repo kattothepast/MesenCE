@@ -224,3 +224,110 @@ test("invoke uses trampoline when load_helper missing", async () => {
   assert.ok(host.calls.some((c) => c[0] === "assembleWrite"));
   assert.ok(host.calls.some((c) => c[0] === "setPc"));
 });
+
+test("invoke prefers helper when load_helper symbol set", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "preset-helper-"));
+  fs.mkdirSync(path.join(dir, "presets", "uw"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "presets", "index.json"), JSON.stringify({ links_bed: "uw/links_bed.json" }));
+  fs.writeFileSync(
+    path.join(dir, "presets", "uw", "links_bed.json"),
+    JSON.stringify({
+      area: "uw",
+      room_id: 0x104,
+      x: 1,
+      y: 2,
+      camera_h: 1,
+      camera_v: 2,
+      direction: 0,
+      equipped_item: 0,
+      entrance: 0,
+      layout_floor: 0,
+      door_peg_layer: 0,
+      verify: { module: 7, room_or_ow: 0x104 },
+    }),
+  );
+  const host = fakeHost();
+  host.ram[0x10] = 7;
+  host.ram[0xa0] = 0x04;
+  host.ram[0xa1] = 0x01;
+  const manifest = validateManifest({
+    id: "alttp-baserom",
+    version: "0.1.0",
+    tools: [{ name: "load_preset", description: "p", params: { type: "object" }, handler: { kind: "preset_load" } }],
+    layouts: [],
+    symbols: {
+      load_helper: 0x908000,
+      trampoline_addr: 0x7ebeb0,
+      mailbox_mode: 0x0224,
+      mailbox_status: 0x0225,
+    },
+    presets: "presets/index.json",
+    capabilities: { shuffle_remap: false },
+  });
+  const result = await dispatchHandler({
+    kind: "preset_load",
+    toolArgs: { name: "links_bed" },
+    pluginDir: dir,
+    manifest,
+    host,
+    recipes: { preloadClears: [], inventoryFields: {} },
+  });
+  assert.equal(result.structuredContent.invoke, "helper");
+  assert.equal(host.ram[0x0224], 0);
+});
+
+test("preset_load inventory_overlay writes sword before invoke", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "preset-overlay-"));
+  fs.mkdirSync(path.join(dir, "presets", "uw"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "presets", "index.json"), JSON.stringify({ links_bed: "uw/links_bed.json" }));
+  fs.writeFileSync(
+    path.join(dir, "presets", "uw", "links_bed.json"),
+    JSON.stringify({
+      area: "uw",
+      room_id: 0x104,
+      x: 1,
+      y: 2,
+      camera_h: 1,
+      camera_v: 2,
+      direction: 0,
+      equipped_item: 0,
+      entrance: 0,
+      layout_floor: 0,
+      door_peg_layer: 0,
+      verify: { module: 7, room_or_ow: 0x104 },
+    }),
+  );
+  const host = fakeHost();
+  host.ram[0x10] = 7;
+  host.ram[0xa0] = 0x04;
+  host.ram[0xa1] = 0x01;
+  const manifest = validateManifest({
+    id: "alttp-baserom",
+    version: "0.1.0",
+    tools: [{ name: "load_preset", description: "p", params: { type: "object" }, handler: { kind: "preset_load" } }],
+    layouts: [],
+    symbols: {
+      load_helper: null,
+      trampoline_addr: 0x7ebeb0,
+      uw_load: 0x82d854,
+      uw_rebuild: 0x828157,
+    },
+    presets: "presets/index.json",
+    capabilities: { shuffle_remap: false },
+  });
+  const result = await dispatchHandler({
+    kind: "preset_load",
+    toolArgs: { name: "links_bed", inventory_overlay: { sword: 2 } },
+    pluginDir: dir,
+    manifest,
+    host,
+    recipes: {
+      preloadClears: [],
+      inventoryFields: {
+        sword: { domain: "snesWorkRam", address: 0xf359, width: "u8" },
+      },
+    },
+  });
+  assert.equal(result.structuredContent.ok, true);
+  assert.equal(host.ram[0xf359], 2);
+});

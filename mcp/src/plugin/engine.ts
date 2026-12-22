@@ -281,6 +281,14 @@ export async function dispatchHandler(args: DispatchArgs): Promise<ToolResult> {
         await host.writeU8(addr & 0xffff, value);
       }
     }
+    if (toolArgs.inventory_overlay && typeof toolArgs.inventory_overlay === "object") {
+      for (const [key, val] of Object.entries(toolArgs.inventory_overlay as Record<string, unknown>)) {
+        const field = recipes.inventoryFields[key];
+        if (!field || typeof val !== "number") continue;
+        if (field.width === "u8") await host.writeU8(field.address, val, field.domain);
+        else await host.writeU16le(field.address, val, field.domain);
+      }
+    }
     const invoked = await invokeLoad(host, preset.area, manifest.symbols);
     if (invoked.stage) {
       return errResult(`load invoke failed at ${invoked.stage}`, "load_invoke_failed", `stage=${invoked.stage}`);
