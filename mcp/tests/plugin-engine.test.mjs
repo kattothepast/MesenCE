@@ -41,9 +41,9 @@ function fakeHost(ram = Buffer.alloc(0x10000, 0)) {
       // Simulate freerom helper completing on first step batch.
       if (ram[0x0225] === 0) ram[0x0225] = 0x80;
     },
-    async assembleWrite() {
-      calls.push(["assembleWrite"]);
-      return { ok: true, address: 0x7ebeb0 };
+    async assembleWrite(code, address) {
+      calls.push(["assembleWrite", code, address]);
+      return { ok: true, address: address ?? 0x7ebeb0 };
     },
     async setPc(pc, k = 0x7e) {
       calls.push(["setPc", pc, k]);
@@ -254,6 +254,8 @@ test("invoke prefers helper when load_helper symbol set", async () => {
       verify: { module: 7, room_or_ow: 0x104 },
     }),
   );
+  const helper = 0x908000;
+  const trampolineAddr = 0x7ebeb0;
   const host = fakeHost();
   host.ram[0x10] = 7;
   host.ram[0xa0] = 0x04;
@@ -264,8 +266,8 @@ test("invoke prefers helper when load_helper symbol set", async () => {
     tools: [{ name: "load_preset", description: "p", params: { type: "object" }, handler: { kind: "preset_load" } }],
     layouts: [],
     symbols: {
-      load_helper: 0x908000,
-      trampoline_addr: 0x7ebeb0,
+      load_helper: helper,
+      trampoline_addr: trampolineAddr,
       mailbox_mode: 0x0224,
       mailbox_status: 0x0225,
     },
@@ -282,6 +284,41 @@ test("invoke prefers helper when load_helper symbol set", async () => {
   });
   assert.equal(result.structuredContent.invoke, "helper");
   assert.equal(host.ram[0x0224], 0);
+
+  // Call sequence must be STP park → stack return → setCpuState(ROM helper) → step
+  // (not WRAM jsl + frameAdvance). A regression to WRAM JSL would fail these asserts.
+  const names = host.calls.map((c) => c[0]);
+  const parkIdx = host.calls.findIndex(
+    (c) => c[0] === "assembleWrite" && typeof c[1] === "string" && /^\s*stp\s*$/i.test(c[1]),
+  );
+  assert.ok(parkIdx >= 0, "helper path must assemble STP park at trampoline");
+  assert.equal(host.calls[parkIdx][2], trampolineAddr);
+
+  const setCpuIdx = host.calls.findIndex((c) => c[0] === "setCpuState");
+  assert.ok(setCpuIdx > parkIdx, "setCpuState must follow STP park");
+  const cpuState = host.calls[setCpuIdx][1];
+  assert.equal(cpuState.PC, helper & 0xffff);
+  assert.equal(cpuState.K, (helper >> 16) & 0xff);
+
+  const retMinus1 = (trampolineAddr - 1) >>> 0;
+  const stackWrites = host.calls.slice(parkIdx, setCpuIdx).filter((c) => c[0] === "writeU8");
+  const stackBytes = new Set(stackWrites.map((c) => c[2] & 0xff));
+  assert.ok(stackBytes.has(retMinus1 & 0xff), "stack must push return PCL (trampoline-1)");
+  assert.ok(stackBytes.has((retMinus1 >> 8) & 0xff), "stack must push return PCH");
+  assert.ok(stackBytes.has((retMinus1 >> 16) & 0xff), "stack must push return PBR");
+
+  const stepIdx = names.indexOf("step", setCpuIdx);
+  assert.ok(stepIdx > setCpuIdx, "helper path must instruction-step after setCpuState");
+  const frameBeforeStep = host.calls
+    .slice(parkIdx, stepIdx + 1)
+    .some((c) => c[0] === "frameAdvance");
+  assert.equal(frameBeforeStep, false, "must not frameAdvance before mailbox step completes");
+
+  const setPcBeforeStep = host.calls.slice(parkIdx, stepIdx + 1).some((c) => c[0] === "setPc");
+  assert.equal(setPcBeforeStep, false, "helper path must not setPc into WRAM trampoline");
+
+  const parkCode = String(host.calls[parkIdx][1]);
+  assert.equal(/\bjsl\b/i.test(parkCode), false, "STP park must not be a WRAM JSL payload");
 });
 
 test("preset_load inventory_overlay writes sword before invoke", async () => {
